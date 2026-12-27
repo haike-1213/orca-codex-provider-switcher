@@ -2,8 +2,8 @@
   "manifestVersion": 2,
   "id": "codex-provider-switcher",
   "name": "Codex 供应商切换",
-  "version": "0.5.0",
-  "description": "一键切换 Codex 供应商与模型（下拉选模型），显示余额/今日用量，并打开各站官网。",
+  "version": "0.5.5",
+  "description": "单行切换 Codex 供应商；余额默认 ****，点击显示；模型数/今日/启用在行尾。",
   "license": "MIT",
   "engines": {
     "orca": ">=1.4.300"

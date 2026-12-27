@@ -58,7 +58,7 @@ declare module 'orca' {
     }
     /** Reads /v1/usage (or similar) for one provider, or all when providerId is omitted. */
     'codex.getUsage': {
-      input?: { providerId?: string }
+      input: { providerId?: string } | undefined
       output: { usages: ProviderUsage[] }
     }
   }

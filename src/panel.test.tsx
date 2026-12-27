@@ -29,10 +29,12 @@ const sample: CodexState = {
   ]
 }
 
-test('select-based model picker and one-tap provider switch', async () => {
+test('balances stay private and follow provider IDs through refresh, reorder and remount', async () => {
   let current = structuredClone(sample)
+  let remaining = 4.44
   const host = mockHost({
     storage: {},
+    results: { 'shell.openExternal': { opened: true } },
     requests: {
       'codex.getState': () => structuredClone(current),
       'codex.getLastModels': () => ({ byProvider: { OpenAI: 'gpt-6.1-sol' } }),
@@ -45,7 +47,7 @@ test('select-based model picker and one-tap provider switch', async () => {
             providerId: 'OpenAI',
             ok: true,
             balance: 4.44,
-            remaining: 4.44,
+            remaining,
             unit: 'USD',
             planName: '钱包余额',
             todayCost: 192,
@@ -86,26 +88,63 @@ test('select-based model picker and one-tap provider switch', async () => {
     }
   })
 
-  const view = await mount(panel, { host })
+  let view = await mount(panel, { host })
   await view.settled()
   assert.ok(view.find({ text: '玄书堂' }))
   assert.ok(view.find({ text: 'gpt-6.1-sol' }))
-  assert.ok(view.find({ text: /点选切换供应商|已同步|当前站/ }))
-  assert.ok(view.find({ text: '$4.44' }) || view.find({ text: /\$4\.44/ }))
+  assert.ok(view.find({ text: /全部供应商|已同步|当前生效/ }))
+  assert.ok(view.find({ text: 'Sub2API' }))
+  assert.ok(view.find({ text: '$10.56' }))
+  assert.ok(view.find({ text: '$6.50' }))
+  assert.equal(view.findAll({ type: 'Text', text: '2' }).length, 2)
+  assert.equal(view.findAll({ role: 'button', text: '****' }).length, 2)
+  const first = { testId: 'balance-OpenAI', role: 'button' }
+  const second = { testId: 'balance-sub2api', role: 'button' }
+  assert.equal(/4\.44|2285/.test(JSON.stringify(view.tree())), false)
+  await view.press(first)
+  assert.ok(view.find({ ...first, text: '$4.44' }))
+  assert.equal(JSON.stringify(view.tree()).includes('2285'), false)
+  remaining = 0.0123
+  await view.press({ label: '刷新额度' })
+  assert.ok(view.find({ ...first, text: '$0.0123' }))
+  await view.press(second)
+  assert.ok(view.find({ ...second, text: '$2285.00' }))
+  await view.press(first)
+  assert.equal(JSON.stringify(view.tree()).includes('0.0123'), false)
+  current.providers.reverse()
+  current.providers[0].name = '新名称'
+  await view.press({ label: '刷新' })
+  assert.ok(view.find({ ...first, text: '****' }))
+  assert.ok(view.find({ ...second, text: '$2285.00' }))
+  const persisted = view.persisted
+  assert.deepEqual(persisted.plugin['visible-balances'], ['sub2api'])
+  assert.deepEqual(view.errors, [])
+  await view.unmount()
+  view = await mount(panel, { host, persisted })
+  await view.settled()
+  assert.ok(view.find({ ...first, text: '****' }))
+  assert.ok(view.find({ ...second, text: '$2285.00' }))
+  await view.press(second)
+  assert.deepEqual(view.persisted.plugin['visible-balances'], [])
+  assert.equal(/0\.0123|2285/.test(JSON.stringify(view.tree())), false)
+  await view.press({ type: 'Link', text: '新名称' })
+  assert.equal(host.callsOf('shell.openExternal').length, 1)
+  await view.press({ text: '查看' })
+  assert.equal(current.modelProvider, 'OpenAI')
 
-  const modelSelect = view.find({ label: '模型' })
+  const modelSelect = view.find({ label: '模型目录' })
   assert.ok(modelSelect)
   assert.equal(view.valueOf(modelSelect!), 'gpt-6.1-sol')
   await view.select(modelSelect!, 'gpt-6-sol')
   assert.equal(view.valueOf(modelSelect!), 'gpt-6-sol')
 
-  const sub2 =
-    view.find({ label: 'Sub2API' }) ||
-    view.find({ testId: 'sub2api' }) ||
-    view.find({ text: /余额 \$2285/ })
-  assert.ok(sub2)
-  await view.press(sub2!)
+  const enable = view.find({ text: '启用' })
+  assert.ok(enable)
+  await view.press(enable!)
   assert.equal(current.modelProvider, 'sub2api')
+  assert.equal(JSON.stringify(view.tree()).includes('2285'), false)
+  assert.deepEqual(view.refusals, [])
+  assert.deepEqual(view.warnings, [])
   assert.deepEqual(view.errors, [])
   await view.unmount()
 })

@@ -30,6 +30,8 @@ experimental_bearer_token = "sk-other"
 test('reads provider display names and applies selection', async () => {
   const dir = writeTempConfig()
   const previous = process.env.CODEX_HOME
+  const originalFetch = globalThis.fetch
+  globalThis.fetch = async () => Response.json({ remaining: 123.45 })
   process.env.CODEX_HOME = dir
   try {
     const host = mockHost({ storage: {} })
@@ -51,13 +53,16 @@ test('reads provider display names and applies selection', async () => {
       byProvider: { sub2api: 'gpt-6.1-sol' }
     })
 
-    const usage = await worker.request('codex.getUsage', { providerId: 'OpenAI' })
+    const usage = await worker.request('codex.getUsage', { providerId: 'sub2api' })
     assert.equal(usage.usages.length, 1)
-    assert.equal(usage.usages[0].providerId, 'OpenAI')
-    // Live network may succeed or fail in CI; just ensure the shape is returned.
-    assert.ok(typeof usage.usages[0].ok === 'boolean')
+    assert.equal(usage.usages[0].providerId, 'sub2api')
+    assert.equal(usage.usages[0].remaining, 123.45)
+    const status = host.callsOf('statusBar.update')
+    assert.ok(status.length > 0)
+    assert.equal(JSON.stringify(status).includes('123.45'), false)
     await worker.deactivate()
   } finally {
+    globalThis.fetch = originalFetch
     if (previous === undefined) delete process.env.CODEX_HOME
     else process.env.CODEX_HOME = previous
     fs.rmSync(dir, { recursive: true, force: true })

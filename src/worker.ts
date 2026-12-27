@@ -10,7 +10,6 @@ import {
 } from './config'
 import { hostLabel, websiteUrl } from './hosts'
 import type { CodexState, ModelInfo } from './protocol'
-import { formatMoney } from './format'
 import { fetchProviderUsage } from './usage'
 
 const LAST_MODELS = 'lastModelsByProvider'
@@ -98,20 +97,14 @@ function providerDisplayName(state: CodexState): string {
   return match?.name || state.modelProvider || '?'
 }
 
-async function updateStatusBar(
-  orca: OrcaWorkerApi,
-  state: CodexState,
-  balanceText?: string | null
-): Promise<void> {
+async function updateStatusBar(orca: OrcaWorkerApi, state: CodexState): Promise<void> {
   const providerName = providerDisplayName(state)
   const model = state.model ?? '?'
-  const bal = balanceText ? ` · ${balanceText}` : ''
-  const text = `${providerName}${bal}`.slice(0, 64)
   try {
     await orca.host.call('statusBar.update', {
       id: 'codex-provider',
-      text,
-      tooltip: `Codex 供应商: ${providerName}\n模型: ${model}${balanceText ? `\n额度: ${balanceText}` : ''}\n${state.configPath}`,
+      text: providerName.slice(0, 64),
+      tooltip: `Codex 供应商: ${providerName}\n模型: ${model}\n${state.configPath}`,
       visible: true
     })
   } catch {
@@ -178,12 +171,6 @@ export default function activate(orca: OrcaWorkerApi): void {
       : snapshot.providers
     const usages = await Promise.all(targets.map((provider) => fetchProviderUsage(provider)))
 
-    // Keep status bar balance fresh for the active provider.
-    const active = usages.find((u) => u.providerId === snapshot.modelProvider)
-    if (active?.ok) {
-      const state = toPublicState(snapshot)
-      await updateStatusBar(orca, state, formatMoney(active.remaining ?? active.balance, active.unit))
-    }
     return { usages }
   })
 
