@@ -1,0 +1,41 @@
+{
+  "manifestVersion": 2,
+  "id": "codex-provider-switcher",
+  "name": "Codex 供应商切换",
+  "version": "0.5.0",
+  "description": "一键切换 Codex 供应商与模型（下拉选模型），显示余额/今日用量，并打开各站官网。",
+  "license": "MIT",
+  "engines": {
+    "orca": ">=1.4.300"
+  },
+  "execution": "trusted-worker",
+  "pluginApi": 1,
+  "main": "src/worker.ts",
+  "contributes": {
+    "panels": [
+      {
+        "id": "codex-provider-switcher",
+        "title": "Codex 供应商",
+        "icon": "blocks",
+        "entry": "src/panel.tsx",
+        "ui": "components"
+      }
+    ],
+    "statusBarItems": [
+      {
+        "id": "codex-provider",
+        "text": "供应商",
+        "tooltip": "当前 Codex 供应商与模型",
+        "alignment": "left"
+      }
+    ]
+  },
+  "capabilities": [
+    {
+      "kind": "storage:own"
+    },
+    {
+      "kind": "notifications:show"
+    }
+  ]
+}

@@ -1,0 +1,68 @@
+export {}
+
+export type ProviderInfo = {
+  id: string
+  name: string
+  baseUrl: string | null
+  modelCatalogUrl: string | null
+  host: string
+  /** Public site root for “官网” links, e.g. https://xuanshutang.com/ */
+  websiteUrl: string | null
+  hasToken: boolean
+}
+
+export type CodexState = {
+  configPath: string
+  modelProvider: string | null
+  model: string | null
+  reviewModel: string | null
+  providers: ProviderInfo[]
+}
+
+export type ModelInfo = {
+  id: string
+  displayName?: string | null
+  ownedBy?: string | null
+}
+
+export type ProviderUsage = {
+  providerId: string
+  ok: boolean
+  error?: string
+  balance: number | null
+  remaining: number | null
+  unit: string
+  planName: string | null
+  todayCost: number | null
+  todayActualCost: number | null
+  todayRequests: number | null
+  fetchedAt: number
+}
+
+declare module 'orca' {
+  interface PluginRequests {
+    'codex.getState': { output: CodexState }
+    'codex.listModels': {
+      input: { providerId: string }
+      output: { models: ModelInfo[]; source: 'catalog' | 'empty' | 'error'; error?: string }
+    }
+    'codex.apply': {
+      input: { providerId: string; model: string; reviewModel?: string | null }
+      output: CodexState
+    }
+    /** Remembers the last model used with a provider for one-tap switches. */
+    'codex.getLastModels': { output: { byProvider: Record<string, string> } }
+    'codex.setLastModel': {
+      input: { providerId: string; model: string }
+      output: { byProvider: Record<string, string> }
+    }
+    /** Reads /v1/usage (or similar) for one provider, or all when providerId is omitted. */
+    'codex.getUsage': {
+      input?: { providerId?: string }
+      output: { usages: ProviderUsage[] }
+    }
+  }
+  interface PluginPanelEvents {
+    'codex.changed': CodexState
+  }
+}

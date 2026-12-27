@@ -1,0 +1,163 @@
+import fs from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
+
+export type ProviderInfo = {
+  id: string
+  name: string
+  baseUrl: string | null
+  modelCatalogUrl: string | null
+  bearerToken: string | null
+  headers: Record<string, string>
+}
+
+export type CodexConfigSnapshot = {
+  configPath: string
+  modelProvider: string | null
+  model: string | null
+  reviewModel: string | null
+  providers: ProviderInfo[]
+}
+
+const TOP_KEYS = ['model_provider', 'model', 'review_model'] as const
+
+export function resolveConfigPath(): string {
+  const home = process.env.CODEX_HOME?.trim()
+  if (home) return path.join(home, 'config.toml')
+  return path.join(os.homedir(), '.codex', 'config.toml')
+}
+
+export function readConfigText(configPath = resolveConfigPath()): string {
+  return fs.readFileSync(configPath, 'utf8')
+}
+
+export function writeConfigText(text: string, configPath = resolveConfigPath()): void {
+  const dir = path.dirname(configPath)
+  const tmp = path.join(dir, `.config.toml.${process.pid}.${Date.now()}.tmp`)
+  fs.writeFileSync(tmp, text, 'utf8')
+  fs.renameSync(tmp, configPath)
+}
+
+export function parseSnapshot(text: string, configPath = resolveConfigPath()): CodexConfigSnapshot {
+  return {
+    configPath,
+    modelProvider: getTopLevelString(text, 'model_provider'),
+    model: getTopLevelString(text, 'model'),
+    reviewModel: getTopLevelString(text, 'review_model'),
+    providers: parseProviders(text)
+  }
+}
+
+export function applySelection(
+  text: string,
+  input: { providerId: string; model?: string | null; reviewModel?: string | null }
+): string {
+  const providers = parseProviders(text)
+  if (!providers.some((p) => p.id === input.providerId)) {
+    throw Object.assign(new Error(`Unknown provider: ${input.providerId}`), { code: 'unknown_provider' })
+  }
+
+  let next = setTopLevelString(text, 'model_provider', input.providerId)
+  if (input.model != null && input.model.trim() !== '') {
+    next = setTopLevelString(next, 'model', input.model.trim())
+  }
+  if (input.reviewModel !== undefined) {
+    const review = input.reviewModel?.trim() ?? ''
+    if (review === '') {
+      next = removeTopLevelKey(next, 'review_model')
+    } else {
+      next = setTopLevelString(next, 'review_model', review)
+    }
+  }
+  return next
+}
+
+export function getTopLevelString(text: string, key: string): string | null {
+  const re = new RegExp(`^${escapeRegExp(key)}\\s*=\\s*("(?:\\\\.|[^"\\\\])*"|'(?:\\\\.|[^'\\\\])*')\\s*$`, 'm')
+  const match = text.match(re)
+  if (!match) return null
+  return unquote(match[1])
+}
+
+export function setTopLevelString(text: string, key: string, value: string): string {
+  const quoted = JSON.stringify(value)
+  const line = `${key} = ${quoted}`
+  const re = new RegExp(`^${escapeRegExp(key)}\\s*=\\s*.*$`, 'm')
+  if (re.test(text)) return text.replace(re, line)
+
+  // Insert near other top-level model keys, before the first [section].
+  const section = text.search(/^\[/m)
+  const head = section === -1 ? text : text.slice(0, section)
+  const tail = section === -1 ? '' : text.slice(section)
+
+  const insertAfter = [...TOP_KEYS].reverse().find((k) => new RegExp(`^${escapeRegExp(k)}\\s*=`, 'm').test(head))
+  if (insertAfter) {
+    const afterRe = new RegExp(`(^${escapeRegExp(insertAfter)}\\s*=.*$)`, 'm')
+    return head.replace(afterRe, `$1\n${line}`) + tail
+  }
+
+  const trimmedHead = head.replace(/\s*$/, '')
+  const joiner = trimmedHead.length === 0 ? '' : '\n'
+  return `${trimmedHead}${joiner}${line}\n\n${tail.replace(/^\n+/, '')}`
+}
+
+export function removeTopLevelKey(text: string, key: string): string {
+  const re = new RegExp(`^${escapeRegExp(key)}\\s*=\\s*.*(?:\r?\n)?`, 'm')
+  return text.replace(re, '')
+}
+
+export function parseProviders(text: string): ProviderInfo[] {
+  const providers: ProviderInfo[] = []
+  const re = /^\[model_providers\.([^\]]+)\]\s*$/gm
+  const matches = [...text.matchAll(re)]
+  for (let i = 0; i < matches.length; i++) {
+    const match = matches[i]
+    const id = match[1].trim()
+    const start = match.index! + match[0].length
+    const end = i + 1 < matches.length ? matches[i + 1].index! : text.length
+    const body = text.slice(start, end)
+    providers.push({
+      id,
+      name: getSectionString(body, 'name') ?? id,
+      baseUrl: getSectionString(body, 'base_url'),
+      modelCatalogUrl: getSectionString(body, 'model_catalog_url'),
+      bearerToken: getSectionString(body, 'experimental_bearer_token'),
+      headers: parseInlineHeaders(body)
+    })
+  }
+  return providers
+}
+
+function getSectionString(body: string, key: string): string | null {
+  const re = new RegExp(`^${escapeRegExp(key)}\\s*=\\s*("(?:\\\\.|[^"\\\\])*"|'(?:\\\\.|[^'\\\\])*')\\s*$`, 'm')
+  const match = body.match(re)
+  if (!match) return null
+  return unquote(match[1])
+}
+
+function parseInlineHeaders(body: string): Record<string, string> {
+  const match = body.match(/^http_headers\s*=\s*\{([^}]*)\}\s*$/m)
+  if (!match) return {}
+  const headers: Record<string, string> = {}
+  const pairRe = /"((?:\\.|[^"\\])*)"\s*=\s*"((?:\\.|[^"\\])*)"/g
+  for (const pair of match[1].matchAll(pairRe)) {
+    headers[unquote(`"${pair[1]}"`)] = unquote(`"${pair[2]}"`)
+  }
+  return headers
+}
+
+function unquote(raw: string): string {
+  try {
+    if (raw.startsWith('"')) return JSON.parse(raw) as string
+  } catch {
+    // fall through
+  }
+  if ((raw.startsWith('"') && raw.endsWith('"')) || (raw.startsWith("'") && raw.endsWith("'"))) {
+    return raw.slice(1, -1).replace(/\\(["'\\])/g, '$1')
+  }
+  return raw
+}
+
+function escapeRegExp(value: string): string {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+}
