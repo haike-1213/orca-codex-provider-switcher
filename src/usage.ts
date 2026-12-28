@@ -38,7 +38,7 @@ export async function fetchProviderUsage(provider: ProviderInfo): Promise<Provid
     return {
       providerId: provider.id,
       ok: false,
-      error: '无 token',
+      error: provider.envKey ? `未设置环境变量 ${provider.envKey}` : '无 token',
       balance: null,
       remaining: null,
       unit: 'USD',

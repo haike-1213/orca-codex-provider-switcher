@@ -1,6 +1,7 @@
 import type { OrcaWorkerApi } from 'orca/worker'
 import {
   applySelection,
+  addProviderPreset,
   parseSnapshot,
   readConfigText,
   resolveConfigPath,
@@ -53,7 +54,13 @@ async function listModelsForProvider(provider: ProviderInfo): Promise<{
 }> {
   const url = provider.modelCatalogUrl || (provider.baseUrl ? `${provider.baseUrl.replace(/\/$/, '')}/models` : null)
   if (!url) return { models: [], source: 'empty', error: '没有 model_catalog_url / base_url' }
-  if (!provider.bearerToken) return { models: [], source: 'empty', error: '该供应商没有 bearer token' }
+  if (!provider.bearerToken) {
+    return {
+      models: [],
+      source: 'empty',
+      error: provider.envKey ? `未设置环境变量 ${provider.envKey}` : '该供应商没有 bearer token'
+    }
+  }
 
   try {
     const response = await fetch(url, {
@@ -141,6 +148,20 @@ async function writeLastModel(
 }
 
 export default function activate(orca: OrcaWorkerApi): void {
+  orca.panels.handle('codex.getConfigText', async () => {
+    const configPath = resolveConfigPath()
+    return { configPath, text: readConfigText(configPath) }
+  })
+
+  orca.panels.handle('codex.saveConfig', async ({ text }) => {
+    const configPath = resolveConfigPath()
+    writeConfigText(text, configPath)
+    const state = toPublicState(parseSnapshot(text, configPath))
+    orca.panels.post('codex.changed', state)
+    await updateStatusBar(orca, state)
+    return state
+  })
+
   orca.panels.handle('codex.getState', async () => {
     const state = loadState()
     await updateStatusBar(orca, state)
@@ -192,6 +213,16 @@ export default function activate(orca: OrcaWorkerApi): void {
       'Codex 供应商已切换',
       `${providerDisplayName(state)} · ${state.model}\n请重启 Codex 会话后生效。`
     )
+    return state
+  })
+
+  orca.panels.handle('codex.addPreset', async (input) => {
+    const configPath = resolveConfigPath()
+    const current = readConfigText(configPath)
+    const nextText = addProviderPreset(current, input)
+    if (nextText !== current) writeConfigText(nextText, configPath)
+    const state = toPublicState(parseSnapshot(nextText, configPath))
+    orca.panels.post('codex.changed', state)
     return state
   })
 

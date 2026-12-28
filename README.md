@@ -39,3 +39,7 @@ orca plugin dev watch . --check
 ## License
 
 MIT
+
+## 预置 API 供应商
+
+面板提供 ModelGateway、飞速 API、Pixel API 三个预置项，点击“加入配置”会写入公开的 `base_url`、`model_catalog_url`、`env_key` 和 `wire_api`，不会写入密钥。价格与接口可用性以供应商页面为准。

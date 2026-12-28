@@ -1,5 +1,5 @@
 import { assert, test } from 'orca/testing'
-import { applySelection, parseProviders, parseSnapshot, setTopLevelString } from './config'
+import { addProviderPreset, applySelection, parseProviders, parseSnapshot, setTopLevelString } from './config'
 
 const SAMPLE = `model_provider = "OpenAI"
 model = "gpt-5.6-sol"
@@ -51,4 +51,11 @@ test('inserts missing top-level keys', () => {
   const next = setTopLevelString(text, 'model_provider', 'OpenAI')
   assert.ok(next.startsWith('model_provider = "OpenAI"'))
   assert.ok(next.includes('[model_providers.OpenAI]'))
+})
+
+test('adds a provider preset without a token and is idempotent', () => {
+  const input = { id: 'woofapi', name: 'WoofAPI', baseUrl: 'https://api.woofapi.com/v1', modelCatalogUrl: 'https://api.woofapi.com/v1/models', envKey: 'CODEX_WOOFAPI_API_KEY', wireApi: 'responses' }
+  const added = addProviderPreset('[features]\ngoals = true\n', input)
+  assert.equal(parseProviders(added)[0].modelCatalogUrl, input.modelCatalogUrl)
+  assert.equal(addProviderPreset(added, input), added)
 })

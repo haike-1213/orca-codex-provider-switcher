@@ -41,6 +41,8 @@ export type ProviderUsage = {
 
 declare module 'orca' {
   interface PluginRequests {
+    'codex.getConfigText': { output: { configPath: string; text: string } }
+    'codex.saveConfig': { input: { text: string }; output: CodexState }
     'codex.getState': { output: CodexState }
     'codex.listModels': {
       input: { providerId: string }
@@ -48,6 +50,10 @@ declare module 'orca' {
     }
     'codex.apply': {
       input: { providerId: string; model: string; reviewModel?: string | null }
+      output: CodexState
+    }
+    'codex.addPreset': {
+      input: { id: string; name: string; baseUrl: string; modelCatalogUrl: string; envKey: string; wireApi: string }
       output: CodexState
     }
     /** Remembers the last model used with a provider for one-tap switches. */

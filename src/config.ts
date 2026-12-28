@@ -7,6 +7,8 @@ export type ProviderInfo = {
   name: string
   baseUrl: string | null
   modelCatalogUrl: string | null
+  envKey: string | null
+  wireApi: string | null
   bearerToken: string | null
   headers: Record<string, string>
 }
@@ -72,6 +74,24 @@ export function applySelection(
   return next
 }
 
+export function addProviderPreset(
+  text: string,
+  input: { id: string; name: string; baseUrl: string; modelCatalogUrl: string; envKey: string; wireApi: string }
+): string {
+  if (!/^[A-Za-z0-9_-]+$/.test(input.id)) throw Object.assign(new Error(`Invalid provider id: ${input.id}`), { code: 'invalid_provider_id' })
+  if (parseProviders(text).some((provider) => provider.id === input.id)) return text
+  const section = [
+    `[model_providers.${input.id}]`,
+    `name = ${JSON.stringify(input.name)}`,
+    `base_url = ${JSON.stringify(input.baseUrl)}`,
+    `model_catalog_url = ${JSON.stringify(input.modelCatalogUrl)}`,
+    `env_key = ${JSON.stringify(input.envKey)}`,
+    `wire_api = ${JSON.stringify(input.wireApi)}`,
+    ''
+  ].join('\n')
+  return `${text.replace(/\s*$/, '')}\n\n${section}`
+}
+
 export function getTopLevelString(text: string, key: string): string | null {
   const re = new RegExp(`^${escapeRegExp(key)}\\s*=\\s*("(?:\\\\.|[^"\\\\])*"|'(?:\\\\.|[^'\\\\])*')\\s*$`, 'm')
   const match = text.match(re)
@@ -116,12 +136,16 @@ export function parseProviders(text: string): ProviderInfo[] {
     const start = match.index! + match[0].length
     const end = i + 1 < matches.length ? matches[i + 1].index! : text.length
     const body = text.slice(start, end)
+    const envKey = getSectionString(body, 'env_key')
+    const configuredToken = getSectionString(body, 'experimental_bearer_token')
     providers.push({
       id,
       name: getSectionString(body, 'name') ?? id,
       baseUrl: getSectionString(body, 'base_url'),
       modelCatalogUrl: getSectionString(body, 'model_catalog_url'),
-      bearerToken: getSectionString(body, 'experimental_bearer_token'),
+      envKey,
+      wireApi: getSectionString(body, 'wire_api'),
+      bearerToken: configuredToken || (envKey ? process.env[envKey]?.trim() || null : null),
       headers: parseInlineHeaders(body)
     })
   }

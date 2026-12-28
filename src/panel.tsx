@@ -14,15 +14,16 @@ import {
   Row,
   Select,
   set,
-  shell,
   Spinner,
   Stack,
   Text,
+  Textarea,
   update,
   type PanelContext
 } from 'orca'
 import type { CodexState, ModelInfo, ProviderInfo, ProviderUsage } from './protocol'
 import { formatMoney } from './format'
+import { CONFIG_PRESETS } from './presets'
 
 const state = atom<CodexState | null>(null)
 const loading = atom(false)
@@ -30,6 +31,10 @@ const modelsLoading = atom(false)
 const usageLoading = atom(false)
 const countsLoading = atom(false)
 const applying = atom(false)
+const addingPreset = atom(false)
+const configText = atom('')
+const configSaving = atom(false)
+const usageAttemptAt = atom<number | null>(null)
 const error = atom<string | null>(null)
 const notice = atom<string | null>(null)
 
@@ -43,7 +48,7 @@ const usages = atom<Record<string, ProviderUsage>>({})
 const modelCounts = atom<Record<string, number | null>>({})
 const syncReview = atom('sync-review', true, { persist: 'plugin' })
 const visibleBalances = atom<string[]>('visible-balances', [], { persist: 'plugin' })
-const columns = { models: 28, today: 52, balance: 60, action: 38 }
+const columns = { models: 28, today: 52, balance: 110, action: 38 }
 
 function toggleBalance(providerId: string): void {
   update(visibleBalances, (ids) =>
@@ -71,23 +76,8 @@ function usageMap(list: ProviderUsage[]): Record<string, ProviderUsage> {
   return out
 }
 
-async function openWebsite(url: string, label?: string): Promise<void> {
-  try {
-    const result = await shell.openExternal(url)
-    if (!result.opened) {
-      set(
-        notice,
-        result.reason === 'cancelled'
-          ? `已取消打开${label ? ` ${label}` : ''}官网`
-          : '当前环境无法打开外部链接'
-      )
-    }
-  } catch (err) {
-    set(error, err instanceof Error ? err.message : String(err))
-  }
-}
-
 async function refreshUsage(): Promise<void> {
+  set(usageAttemptAt, Date.now())
   set(usageLoading, true)
   try {
     const result = await plugin.request('codex.getUsage', {})
@@ -99,6 +89,17 @@ async function refreshUsage(): Promise<void> {
   } finally {
     set(usageLoading, false)
   }
+}
+
+function formatSyncRelative(timestamp: number | null): string {
+  if (!timestamp) return '未同步'
+  const seconds = Math.max(0, Math.floor((Date.now() - timestamp) / 1000))
+  if (seconds < 60) return '刚刚更新'
+  const minutes = Math.floor(seconds / 60)
+  if (minutes < 60) return `${minutes}分钟前更新`
+  const hours = Math.floor(minutes / 60)
+  if (hours < 24) return `${hours}小时前更新`
+  return `${Math.floor(hours / 24)}天前更新`
 }
 
 async function refreshModelCounts(providers: ProviderInfo[]): Promise<void> {
@@ -138,6 +139,12 @@ async function refreshState(): Promise<void> {
     ])
     set(state, next)
     set(lastModels, remembered.byProvider)
+    try {
+      const config = await plugin.request('codex.getConfigText')
+      set(configText, config.text)
+    } catch {
+      // Older workers may not expose the editor request; the state panel still works.
+    }
     const providerId = next.modelProvider ?? next.providers[0]?.id ?? ''
     set(selectedProvider, providerId)
     set(selectedModel, next.model ?? '')
@@ -148,6 +155,28 @@ async function refreshState(): Promise<void> {
     set(error, err instanceof Error ? err.message : String(err))
   } finally {
     set(loading, false)
+  }
+}
+
+async function saveConfig(): Promise<void> {
+  const text = read(configText)
+  if (!text.trim()) {
+    set(error, '配置内容不能为空')
+    return
+  }
+  set(configSaving, true)
+  set(error, null)
+  set(notice, null)
+  try {
+    const next = await plugin.request('codex.saveConfig', { text })
+    set(state, next)
+    set(notice, 'Codex 配置已保存；配置含密钥，请勿分享此内容。')
+    void refreshUsage()
+    void refreshModelCounts(next.providers)
+  } catch (err) {
+    set(error, err instanceof Error ? err.message : String(err))
+  } finally {
+    set(configSaving, false)
   }
 }
 
@@ -181,12 +210,15 @@ async function loadModels(providerId: string, preferredModel?: string | null): P
 }
 
 async function selectProvider(providerId: string): Promise<void> {
-  if (!providerId || providerId === read(selectedProvider)) return
+  if (!providerId) return
   set(selectedProvider, providerId)
   set(notice, null)
   set(error, null)
   set(modelQuery, '')
-  await loadModels(providerId)
+  await loadModels(providerId, read(state)?.modelProvider === providerId ? read(state)?.model : undefined)
+  void refreshUsage()
+  const provider = read(state)?.providers.find((item) => item.id === providerId)
+  set(notice, `${provider?.name || providerId} 已刷新模型与额度`)
 }
 
 async function applySelection(providerId: string, model: string): Promise<void> {
@@ -222,6 +254,32 @@ async function applySelection(providerId: string, model: string): Promise<void> 
     set(error, err instanceof Error ? err.message : String(err))
   } finally {
     set(applying, false)
+  }
+}
+
+async function addConfigPreset(preset: (typeof CONFIG_PRESETS)[number]): Promise<void> {
+  set(addingPreset, true)
+  set(error, null)
+  set(notice, null)
+  try {
+    const next = await plugin.request('codex.addPreset', {
+      id: preset.id,
+      name: preset.name,
+      websiteUrl: preset.websiteUrl,
+      baseUrl: preset.baseUrl,
+      modelCatalogUrl: preset.modelCatalogUrl,
+      envKey: preset.envKey,
+      wireApi: preset.wireApi
+    })
+    set(state, next)
+    set(selectedProvider, preset.id)
+    set(selectedModel, '')
+    await loadModels(preset.id)
+    set(notice, `${preset.name} 已加入配置；请设置环境变量 ${preset.envKey} 后再加载模型。`)
+  } catch (err) {
+    set(error, err instanceof Error ? err.message : String(err))
+  } finally {
+    set(addingPreset, false)
   }
 }
 
@@ -314,6 +372,10 @@ function tileModelCount(count: number | null | undefined, loading: boolean): str
 
 export function setup(ctx: PanelContext): void {
   ctx.subscriptions.push(plugin.on('codex.changed', (payload) => set(state, payload)))
+  const usageTimer = setInterval(() => {
+    void refreshUsage()
+  }, 60_000)
+  ctx.subscriptions.push({ dispose: () => clearInterval(usageTimer) })
   void refreshState()
 }
 
@@ -322,6 +384,8 @@ export default function Panel() {
   const isLoading = read(loading)
   const isModelsLoading = read(modelsLoading)
   const isApplying = read(applying)
+  const isAddingPreset = read(addingPreset)
+  const isConfigSaving = read(configSaving)
   const err = read(error)
   const msg = read(notice)
   const providerId = read(selectedProvider)
@@ -339,9 +403,32 @@ export default function Panel() {
   const selectedProviderInfo = current?.providers.find((p) => p.id === providerId)
   const revealed = read(visibleBalances)
   const dirty = isDirty(current, providerId, modelId)
-  const busy = isLoading || isApplying || isModelsLoading
+  const busy = isLoading || isApplying || isModelsLoading || isAddingPreset || isConfigSaving
   const selectedIsActive = Boolean(selectedProviderInfo && selectedProviderInfo.id === current?.modelProvider)
   const selectOptions = modelSelectOptions(modelList, modelId)
+  const lastUsageAttempt = read(usageAttemptAt)
+  const presetRows = [
+    ...CONFIG_PRESETS.map((preset) => ({
+      preset,
+      id: preset.id,
+      name: preset.name,
+      websiteUrl: preset.websiteUrl,
+      baseUrl: preset.baseUrl,
+      ratio: preset.ratio,
+      configured: Boolean(current?.providers.some((provider) => provider.id === preset.id))
+    })),
+    ...(current?.providers ?? [])
+      .filter((provider) => !CONFIG_PRESETS.some((preset) => preset.id === provider.id))
+      .map((provider) => ({
+        preset: null,
+        id: provider.id,
+        name: provider.name,
+        websiteUrl: provider.websiteUrl,
+        baseUrl: provider.baseUrl || '未设置 base_url',
+        ratio: undefined,
+        configured: true
+      }))
+  ]
 
   return (
     <Stack gap="md">
@@ -366,7 +453,6 @@ export default function Panel() {
           />
         </Row>
       </Row>
-
       {isLoading && !current ? (
         <Spinner label="读取配置…" />
       ) : (
@@ -385,14 +471,7 @@ export default function Panel() {
               </Text>
             </Stack>
             {activeProvider?.websiteUrl ? (
-              <IconButton
-                icon="open-external"
-                label="官网"
-                tooltip={`打开 ${activeProvider.name} 官网`}
-                size="sm"
-                disabled={busy}
-                onPress={() => void openWebsite(activeProvider.websiteUrl!, activeProvider.name)}
-              />
+              <Link href={activeProvider.websiteUrl}>官网</Link>
             ) : null}
           </Row>
         </Box>
@@ -401,9 +480,12 @@ export default function Panel() {
       <Stack gap="xs">
         <Row justify="between" align="center">
           <Text weight="semibold">全部供应商</Text>
-          <Text muted size="xs">
-            {isCountsLoading || isUsageLoading ? '同步中…' : `${current?.providers.length ?? 0} 个`}
-          </Text>
+          <Row gap="xs" align="center">
+            <Badge tone="accent">{formatSyncRelative(lastUsageAttempt)}</Badge>
+            <Text muted size="xs">
+              {isCountsLoading || isUsageLoading ? '同步中…' : `${current?.providers.length ?? 0} 个`}
+            </Text>
+          </Row>
         </Row>
 
         <Box direction="row" align="center" gap="none" paddingX="xs" wrap={false}>
@@ -445,7 +527,7 @@ export default function Panel() {
             >
               <Box grow shrink minWidth={0} direction="row" align="center" gap="xs">
                 {provider.websiteUrl ? (
-                  <Link onPress={() => void openWebsite(provider.websiteUrl!, provider.name)}>
+                  <Link href={provider.websiteUrl}>
                     {provider.name}
                   </Link>
                 ) : (
@@ -503,6 +585,75 @@ export default function Panel() {
           )
         })}
       </Stack>
+
+      <Box background="card" padding="md" radius="md" border gap="sm">
+        <Stack gap="xs">
+          <Text weight="semibold">可直接预置的 API 供应商</Text>
+        </Stack>
+        <Stack gap="xs">
+          {presetRows.map((row) => {
+            return (
+              <Row key={row.id} justify="between" align="center" gap="md">
+                <Box grow shrink minWidth={0}>
+                  <Stack gap="none" align="start">
+                    {row.websiteUrl ? (
+                      <Link href={row.websiteUrl}>
+                        {row.name}{row.ratio != null ? ` · ${row.ratio}x` : ''}
+                      </Link>
+                    ) : (
+                      <Text weight="semibold">{row.name}{row.ratio != null ? ` · ${row.ratio}x` : ''}</Text>
+                    )}
+                    <Text size="xs" muted truncate>{row.baseUrl}</Text>
+                  </Stack>
+                </Box>
+                <Row gap="xs" align="center" wrap={false}>
+                  <Box width={34} align="center">
+                    {row.websiteUrl ? <Link href={row.websiteUrl}>主页</Link> : null}
+                  </Box>
+                  <Box width={64} align="center">
+                    {row.configured ? (
+                      <Badge tone="success">已配置</Badge>
+                    ) : (
+                      <Button
+                        size="xs"
+                        variant="solid"
+                        tone="accent"
+                        disabled={busy || !row.preset}
+                        onPress={() => {
+                          if (row.preset) void addConfigPreset(row.preset)
+                        }}
+                      >
+                        加入配置
+                      </Button>
+                    )}
+                  </Box>
+                </Row>
+              </Row>
+            )
+          })}
+        </Stack>
+      </Box>
+
+      <Box background="card" padding="md" radius="md" border gap="sm">
+        <Stack gap="xs">
+          <Text weight="semibold">Codex 配置文件</Text>
+          <Text size="xs" muted>
+            可直接编辑当前 config.toml；内容可能包含密钥，请勿分享。
+          </Text>
+        </Stack>
+        <Textarea
+          label="config.toml"
+          labelHidden={true}
+          value={read(configText)}
+          rows={12}
+          disabled={busy}
+          placeholder="正在读取配置…"
+          onChange={(value) => set(configText, value)}
+        />
+        <Button disabled={busy || !read(configText).trim()} onPress={() => void saveConfig()}>
+          {isConfigSaving ? '保存中…' : '保存配置'}
+        </Button>
+      </Box>
 
       <Box background="card" padding="md" radius="md" border gap="sm">
         <Row justify="between" align="center">
