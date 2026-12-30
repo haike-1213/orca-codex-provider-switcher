@@ -18,13 +18,14 @@ test('isClaudeChatModel filters image and embedding ids', () => {
   assert.equal(isClaudeChatModel('text-embedding-3-large'), false)
 })
 
-test('pickClaudeDefaultModel prefers stable Sub2API chat models', () => {
+test('pickClaudeDefaultModel prefers Codex selection when chat-capable', () => {
   const models = [
     { id: 'gpt-image-2', displayName: null, ownedBy: null },
     { id: 'gpt-6.3-astra', displayName: null, ownedBy: null },
     { id: 'deepseek-v4.1-flash', displayName: null, ownedBy: null }
   ]
-  assert.equal(pickClaudeDefaultModel(models, 'gpt-6.3-astra'), 'deepseek-v4.1-flash')
+  assert.equal(pickClaudeDefaultModel(models, 'gpt-6.3-astra'), 'gpt-6.3-astra')
+  assert.equal(pickClaudeDefaultModel(models, 'gpt-image-2'), 'gpt-6.3-astra')
   assert.deepEqual(
     filterClaudeChatModels(models).map((item) => item.id),
     ['gpt-6.3-astra', 'deepseek-v4.1-flash']
@@ -77,7 +78,7 @@ test('syncClaudeModelPicker writes bearer auth and skips image models', () => {
     )
 
     assert.equal(result.ok, true)
-    assert.match(result.detail, /默认 deepseek-v4\.1-flash/)
+    assert.match(result.detail, /默认 gpt-6\.3-astra/)
     assert.match(result.detail, /跳过 1 个非对话模型/)
 
     const settings = JSON.parse(
@@ -88,7 +89,7 @@ test('syncClaudeModelPicker writes bearer auth and skips image models', () => {
       env: Record<string, string>
       modelPicker: { options: Array<{ model: string }> }
     }
-    assert.equal(settings.model, 'deepseek-v4.1-flash')
+    assert.equal(settings.model, 'gpt-6.3-astra')
     assert.equal(settings.env.ANTHROPIC_BASE_URL, 'https://sub2api.jrtz.top')
     assert.equal(settings.env.ANTHROPIC_AUTH_TOKEN, 'sk-test-token')
     assert.equal(settings.env.ANTHROPIC_API_KEY, 'sk-test-token')

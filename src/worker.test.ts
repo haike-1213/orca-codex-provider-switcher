@@ -81,6 +81,15 @@ test('reads provider display names and applies selection', async () => {
 
 test('syncModels returns JSON-safe executor results and defaults model_catalog_json', async () => {
   const dir = writeTempConfig()
+  const configPath = path.join(dir, 'config.toml')
+  fs.writeFileSync(
+    configPath,
+    fs
+      .readFileSync(configPath, 'utf8')
+      .replace('model_provider = "OpenAI"', 'model_provider = "sub2api"')
+      .replace('model = "gpt-5.6-sol"', 'model = "gpt-6.3-astra"'),
+    'utf8'
+  )
   const previous = process.env.CODEX_HOME
   const previousHome = process.env.HOME
   const previousUserProfile = process.env.USERPROFILE
@@ -110,7 +119,7 @@ test('syncModels returns JSON-safe executor results and defaults model_catalog_j
     assert.ok(fs.existsSync(codex!.path!))
     const claude = synced.executors.find((item) => item.id === 'claude')
     assert.ok(claude?.ok)
-    assert.match(String(claude?.detail || ''), /默认 deepseek-v4\.1-flash/)
+    assert.match(String(claude?.detail || ''), /默认 gpt-6\.3-astra/)
     const claudeSettings = JSON.parse(
       fs.readFileSync(path.join(fakeHome, '.claude', 'settings.json'), 'utf8')
     ) as {
@@ -119,14 +128,14 @@ test('syncModels returns JSON-safe executor results and defaults model_catalog_j
       modelPicker: { options: Array<{ model: string }> }
       apiKeyHelper?: string
     }
-    assert.equal(claudeSettings.model, 'deepseek-v4.1-flash')
+    assert.equal(claudeSettings.model, 'gpt-6.3-astra')
     assert.equal(claudeSettings.env.ANTHROPIC_AUTH_TOKEN, 'sk-other')
     assert.equal(claudeSettings.apiKeyHelper, undefined)
     assert.equal(
       claudeSettings.modelPicker.options.some((item) => item.model === 'gpt-image-2'),
       false
     )
-    const configText = fs.readFileSync(path.join(dir, 'config.toml'), 'utf8')
+    const configText = fs.readFileSync(configPath, 'utf8')
     assert.ok(configText.includes('model_catalog_json'))
     assert.ok(synced.executors.every((item) => item.path === undefined || typeof item.path === 'string'))
     await worker.deactivate()

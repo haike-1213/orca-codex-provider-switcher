@@ -10,6 +10,7 @@ export type { ExecutorSyncResult }
 
 /** Prefer these for Claude agent sessions when the supplier catalog has them. */
 export const CLAUDE_STABLE_DEFAULTS = [
+  'gpt-6.3-astra',
   'deepseek-v4.1-flash',
   'deepseek-v4-flash',
   'MiniMax-M4',
@@ -41,18 +42,18 @@ export function filterClaudeChatModels(models: ModelInfo[]): ModelInfo[] {
 
 /**
  * Pick a Claude default that stays usable for long agent turns.
- * Prefer known-stable chat models on the same supplier; fall back to the
- * Codex selection only when it is chat-capable.
+ * Prefer the current Codex selection when it is chat-capable; otherwise use
+ * known defaults on the same supplier (skipping image / embedding ids).
  */
 export function pickClaudeDefaultModel(models: ModelInfo[], preferred?: string | null): string | null {
   const chat = filterClaudeChatModels(models)
   if (chat.length === 0) return null
   const ids = new Set(chat.map((model) => model.id))
+  const preferredId = preferred?.trim()
+  if (preferredId && ids.has(preferredId)) return preferredId
   for (const id of CLAUDE_STABLE_DEFAULTS) {
     if (ids.has(id)) return id
   }
-  const preferredId = preferred?.trim()
-  if (preferredId && ids.has(preferredId)) return preferredId
   return chat[0]?.id ?? null
 }
 
