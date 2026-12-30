@@ -6,6 +6,7 @@ export type ProviderInfo = {
   baseUrl: string | null
   modelCatalogUrl: string | null
   host: string
+  envKey?: string | null
   /** Public site root for “官网” links, e.g. https://xuanshutang.com/ */
   websiteUrl: string | null
   hasToken: boolean
@@ -23,6 +24,14 @@ export type ModelInfo = {
   id: string
   displayName?: string | null
   ownedBy?: string | null
+}
+
+export type ExecutorSyncResult = {
+  id: 'codex' | 'claude'
+  label: string
+  ok: boolean
+  detail: string
+  path?: string
 }
 
 export type ProviderUsage = {
@@ -43,10 +52,23 @@ declare module 'orca' {
   interface PluginRequests {
     'codex.getConfigText': { output: { configPath: string; text: string } }
     'codex.saveConfig': { input: { text: string }; output: CodexState }
+    'codex.setProviderToken': { input: { providerId: string; token: string; envKey?: string }; output: CodexState }
+    'codex.removeProvider': { input: { providerId: string }; output: CodexState }
     'codex.getState': { output: CodexState }
     'codex.listModels': {
       input: { providerId: string }
       output: { models: ModelInfo[]; source: 'catalog' | 'empty' | 'error'; error?: string }
+    }
+    'codex.syncModels': {
+      input: { providerId: string }
+      output: {
+        models: ModelInfo[]
+        added: number
+        replaced: number
+        total: number
+        path: string
+        executors: ExecutorSyncResult[]
+      }
     }
     'codex.apply': {
       input: { providerId: string; model: string; reviewModel?: string | null }

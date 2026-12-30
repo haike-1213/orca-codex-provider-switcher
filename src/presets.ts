@@ -8,8 +8,8 @@ export type ConfigPreset = {
   envKey: string
   wireApi: string
   sourceUrl: string
-  ratio: number
-  observedAt: string
+  ratio?: number
+  observedAt?: string
 }
 
 export const CONFIG_PRESETS: readonly ConfigPreset[] = [

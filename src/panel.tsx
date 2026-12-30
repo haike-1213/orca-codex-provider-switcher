@@ -5,6 +5,7 @@ import {
   Button,
   Callout,
   Checkbox,
+  files,
   Heading,
   IconButton,
   Input,
@@ -23,7 +24,8 @@ import {
 } from 'orca'
 import type { CodexState, ModelInfo, ProviderInfo, ProviderUsage } from './protocol'
 import { formatMoney } from './format'
-import { CONFIG_PRESETS } from './presets'
+import { CONFIG_PRESETS, type ConfigPreset } from './presets'
+import { supportedExecutorsHint } from './executor-support'
 
 const state = atom<CodexState | null>(null)
 const loading = atom(false)
@@ -34,6 +36,20 @@ const applying = atom(false)
 const addingPreset = atom(false)
 const configText = atom('')
 const configSaving = atom(false)
+const editingTokenProvider = atom<string | null>(null)
+const tokenDraft = atom('')
+const tokenVisible = atom(false)
+const tokenSaving = atom(false)
+const hiddenPresets = atom<string[]>('hidden-presets', [], { persist: 'plugin' })
+const customPresets = atom<ConfigPreset[]>('custom-presets', [], { persist: 'plugin' })
+const customFormOpen = atom(false)
+const customId = atom('')
+const customName = atom('')
+const customWebsiteUrl = atom('')
+const customBaseUrl = atom('')
+const customModelCatalogUrl = atom('')
+const customEnvKey = atom('')
+const customWireApi = atom('responses')
 const usageAttemptAt = atom<number | null>(null)
 const error = atom<string | null>(null)
 const notice = atom<string | null>(null)
@@ -48,7 +64,8 @@ const usages = atom<Record<string, ProviderUsage>>({})
 const modelCounts = atom<Record<string, number | null>>({})
 const syncReview = atom('sync-review', true, { persist: 'plugin' })
 const visibleBalances = atom<string[]>('visible-balances', [], { persist: 'plugin' })
-const columns = { models: 28, today: 52, balance: 110, action: 38 }
+const columns = { models: 28, today: 52, balance: 110, action: 150 }
+let configAutosaveTimer: ReturnType<typeof setTimeout> | null = null
 
 function toggleBalance(providerId: string): void {
   update(visibleBalances, (ids) =>
@@ -139,12 +156,7 @@ async function refreshState(): Promise<void> {
     ])
     set(state, next)
     set(lastModels, remembered.byProvider)
-    try {
-      const config = await plugin.request('codex.getConfigText')
-      set(configText, config.text)
-    } catch {
-      // Older workers may not expose the editor request; the state panel still works.
-    }
+    await refreshConfigText()
     const providerId = next.modelProvider ?? next.providers[0]?.id ?? ''
     set(selectedProvider, providerId)
     set(selectedModel, next.model ?? '')
@@ -158,7 +170,7 @@ async function refreshState(): Promise<void> {
   }
 }
 
-async function saveConfig(): Promise<void> {
+async function saveConfig(mode: 'manual' | 'auto' = 'manual'): Promise<void> {
   const text = read(configText)
   if (!text.trim()) {
     set(error, '配置内容不能为空')
@@ -170,13 +182,68 @@ async function saveConfig(): Promise<void> {
   try {
     const next = await plugin.request('codex.saveConfig', { text })
     set(state, next)
-    set(notice, 'Codex 配置已保存；配置含密钥，请勿分享此内容。')
+    await refreshConfigText()
+    set(notice, mode === 'auto' ? '配置已自动保存。' : 'Codex 配置已保存；配置含密钥，请勿分享此内容。')
     void refreshUsage()
     void refreshModelCounts(next.providers)
   } catch (err) {
     set(error, err instanceof Error ? err.message : String(err))
   } finally {
     set(configSaving, false)
+  }
+}
+
+function scheduleConfigAutosave(): void {
+  if (configAutosaveTimer) clearTimeout(configAutosaveTimer)
+  set(notice, '配置修改待保存…')
+  configAutosaveTimer = setTimeout(() => {
+    configAutosaveTimer = null
+    void saveConfig('auto')
+  }, 700)
+}
+
+function beginTokenEdit(providerId: string): void {
+  set(editingTokenProvider, providerId)
+  set(tokenDraft, '')
+  set(tokenVisible, false)
+  set(error, null)
+  set(notice, null)
+}
+
+function cancelTokenEdit(): void {
+  set(editingTokenProvider, null)
+  set(tokenDraft, '')
+  set(tokenVisible, false)
+}
+
+async function saveProviderToken(providerId: string): Promise<void> {
+  const token = read(tokenDraft)
+  const configuredProvider = read(state)?.providers.find((item) => item.id === providerId)
+  const presetEnvKey = CONFIG_PRESETS.find((preset) => preset.id === providerId)?.envKey
+  set(tokenSaving, true)
+  set(error, null)
+  set(notice, null)
+  try {
+    const next = await plugin.request('codex.setProviderToken', {
+      providerId,
+      token,
+      ...(configuredProvider?.envKey || presetEnvKey
+        ? { envKey: configuredProvider?.envKey || presetEnvKey }
+        : {})
+    })
+    set(state, next)
+    await refreshConfigText()
+    cancelTokenEdit()
+    void refreshUsage()
+    void refreshModelCounts(next.providers)
+    const provider = next.providers.find((item) => item.id === providerId)
+    set(notice, token
+      ? `${provider?.name || providerId} 密钥已更新，可尝试刷新模型目录`
+      : `${provider?.name || providerId} 密钥已清空${configuredProvider?.envKey || presetEnvKey ? `，请设置环境变量 ${configuredProvider?.envKey || presetEnvKey}` : ''}`)
+  } catch (err) {
+    set(error, err instanceof Error ? err.message : String(err))
+  } finally {
+    set(tokenSaving, false)
   }
 }
 
@@ -209,16 +276,75 @@ async function loadModels(providerId: string, preferredModel?: string | null): P
   }
 }
 
+async function refreshConfigText(): Promise<void> {
+  try {
+    const config = await plugin.request('codex.getConfigText')
+    set(configText, config.text)
+  } catch {
+    // Keep the state panel usable if an older worker lacks the editor request.
+  }
+}
+
 async function selectProvider(providerId: string): Promise<void> {
   if (!providerId) return
   set(selectedProvider, providerId)
-  set(notice, null)
+  const provider = read(state)?.providers.find((item) => item.id === providerId)
+  set(notice, `${provider?.name || providerId} 正在切换…`)
   set(error, null)
   set(modelQuery, '')
   await loadModels(providerId, read(state)?.modelProvider === providerId ? read(state)?.model : undefined)
   void refreshUsage()
-  const provider = read(state)?.providers.find((item) => item.id === providerId)
   set(notice, `${provider?.name || providerId} 已刷新模型与额度`)
+}
+
+async function refreshCurrentModels(): Promise<void> {
+  const providerId = read(selectedProvider) || read(state)?.modelProvider || ''
+  if (!providerId) {
+    set(error, '没有当前供应商，无法刷新模型目录')
+    return
+  }
+  const provider = read(state)?.providers.find((item) => item.id === providerId)
+  if (!provider) {
+    set(error, '当前供应商不存在，请先刷新配置')
+    return
+  }
+  if (!provider.hasToken) {
+    set(error, provider.envKey ? `未设置环境变量 ${provider.envKey}` : '该供应商没有密钥，无法刷新模型目录')
+    return
+  }
+  set(error, null)
+  set(notice, null)
+  await loadModels(providerId, read(selectedModel))
+  const note = read(modelsNote) || '模型目录为空'
+  if (note.includes('失败') || note.includes('未设置') || note.includes('没有')) {
+    set(error, `${provider.name}：${note}`)
+  } else {
+    set(notice, `${provider.name} 模型目录已刷新：${note}`)
+  }
+}
+
+async function syncModelsToExecutors(): Promise<void> {
+  const providerId = read(selectedProvider) || read(state)?.modelProvider || ''
+  if (!providerId) {
+    set(error, '没有当前供应商，无法同步执行器模型列表')
+    return
+  }
+  set(error, null)
+  set(notice, null)
+  try {
+    const result = await plugin.request('codex.syncModels', { providerId })
+    set(models, result.models)
+    set(modelCounts, { ...read(modelCounts), [providerId]: result.models.length })
+    const lines = (result.executors ?? [])
+      .map((item) => `${item.ok ? '✓' : '✗'} ${item.label}：${item.detail}`)
+      .join('\n')
+    set(
+      notice,
+      `已同步到执行器模型列表（${result.added} 个模型）。\n${lines || '无明细'}\n重启相关执行器会话后生效。`
+    )
+  } catch (err) {
+    set(error, err instanceof Error ? err.message : String(err))
+  }
 }
 
 async function applySelection(providerId: string, model: string): Promise<void> {
@@ -234,7 +360,8 @@ async function applySelection(providerId: string, model: string): Promise<void> 
 
   set(applying, true)
   set(error, null)
-  set(notice, null)
+  const targetName = read(state)?.providers.find((p) => p.id === providerId)?.name || providerId
+  set(notice, `正在切换到 ${targetName} · ${trimmed}…`)
   try {
     const reviewModel = read(syncReview) ? trimmed : undefined
     const next = await plugin.request('codex.apply', {
@@ -243,12 +370,24 @@ async function applySelection(providerId: string, model: string): Promise<void> 
       ...(reviewModel !== undefined ? { reviewModel } : {})
     })
     set(state, next)
+    await refreshConfigText()
     set(selectedProvider, next.modelProvider ?? providerId)
     set(selectedModel, next.model ?? trimmed)
     const remembered = await plugin.request('codex.getLastModels')
     set(lastModels, remembered.byProvider)
     const name = next.providers.find((p) => p.id === next.modelProvider)?.name || next.modelProvider
-    set(notice, `已设为 ${name} · ${next.model}。重启 Codex 会话后生效。`)
+    set(notice, `已切换到 ${name} · ${next.model}，正在同步执行器模型列表…`)
+    let syncNote = ''
+    try {
+      const synced = await plugin.request('codex.syncModels', { providerId: next.modelProvider ?? providerId })
+      const ok = (synced.executors ?? []).filter((item) => item.ok).map((item) => item.label)
+      syncNote = ok.length
+        ? `已同步到 ${ok.join('、')}（${synced.added} 个模型）。`
+        : `执行器模型列表未同步成功。`
+    } catch (syncError) {
+      syncNote = `执行器模型列表未同步：${syncError instanceof Error ? syncError.message : String(syncError)}`
+    }
+    set(notice, `已设为 ${name} · ${next.model}。${syncNote}重启相关执行器会话后生效。`)
     void refreshUsage()
   } catch (err) {
     set(error, err instanceof Error ? err.message : String(err))
@@ -272,6 +411,7 @@ async function addConfigPreset(preset: (typeof CONFIG_PRESETS)[number]): Promise
       wireApi: preset.wireApi
     })
     set(state, next)
+    await refreshConfigText()
     set(selectedProvider, preset.id)
     set(selectedModel, '')
     await loadModels(preset.id)
@@ -283,12 +423,129 @@ async function addConfigPreset(preset: (typeof CONFIG_PRESETS)[number]): Promise
   }
 }
 
+function hidePreset(providerId: string): void {
+  set(hiddenPresets, [...new Set([...read(hiddenPresets), providerId])])
+  set(notice, '预置项已隐藏；配置中的供应商未改动')
+}
+
+function restorePresets(): void {
+  set(hiddenPresets, [])
+  set(notice, '已恢复全部预置项')
+}
+
+async function removeConfigProvider(providerId: string): Promise<void> {
+  if (read(state)?.modelProvider === providerId) {
+    set(error, '请先切换到其他供应商，再移除当前供应商')
+    return
+  }
+  set(error, null)
+  set(notice, null)
+  try {
+    const next = await plugin.request('codex.removeProvider', { providerId })
+    set(state, next)
+    await refreshConfigText()
+    set(selectedProvider, next.modelProvider ?? next.providers[0]?.id ?? '')
+    set(selectedModel, next.model ?? '')
+    void refreshUsage()
+    void refreshModelCounts(next.providers)
+    set(notice, '供应商已移除')
+  } catch (err) {
+    set(error, err instanceof Error ? err.message : String(err))
+  }
+}
+
+function resetCustomForm(): void {
+  set(customId, '')
+  set(customName, '')
+  set(customWebsiteUrl, '')
+  set(customBaseUrl, '')
+  set(customModelCatalogUrl, '')
+  set(customEnvKey, '')
+  set(customWireApi, 'responses')
+}
+
+function validHttpUrl(value: string): boolean {
+  try {
+    const parsed = new URL(value.trim())
+    return parsed.protocol === 'http:' || parsed.protocol === 'https:'
+  } catch {
+    return false
+  }
+}
+
+function saveCustomPreset(): void {
+  const id = read(customId).trim()
+  const name = read(customName).trim()
+  const websiteUrl = read(customWebsiteUrl).trim()
+  const baseUrl = read(customBaseUrl).trim().replace(/\/$/, '')
+  const modelCatalogUrl = read(customModelCatalogUrl).trim()
+  const envKey = read(customEnvKey).trim()
+  const wireApi = read(customWireApi).trim() || 'responses'
+  const all = [...CONFIG_PRESETS, ...read(customPresets)]
+  if (!/^[A-Za-z0-9_-]+$/.test(id)) return set(error, 'ID 只能包含字母、数字、下划线和连字符')
+  if (all.some((preset) => preset.id === id)) return set(error, '该 ID 已存在')
+  if (!name) return set(error, '请填写名称')
+  if (![websiteUrl, baseUrl, modelCatalogUrl].every(validHttpUrl)) return set(error, '主页、base_url、model_catalog_url 必须是 http(s) URL')
+  if (envKey && !/^[A-Za-z_][A-Za-z0-9_]*$/.test(envKey)) return set(error, 'env_key 格式无效')
+  set(customPresets, [...read(customPresets), {
+    id,
+    name,
+    websiteUrl,
+    baseUrl,
+    modelCatalogUrl,
+    envKey,
+    wireApi,
+    sourceUrl: websiteUrl
+  }])
+  set(customFormOpen, false)
+  resetCustomForm()
+  set(error, null)
+  set(notice, `${name} 已加入预置列表`)
+}
+
+async function exportCustomPresets(): Promise<void> {
+  const presets = read(customPresets)
+  if (presets.length === 0) {
+    set(error, null)
+    set(notice, '暂无自定义预置可导出')
+    return
+  }
+  const entries = presets.map((preset) => `  {
+    id: ${JSON.stringify(preset.id)},
+    name: ${JSON.stringify(preset.name)},
+    websiteUrl: ${JSON.stringify(preset.websiteUrl)},
+    baseUrl: ${JSON.stringify(preset.baseUrl)},
+    modelCatalogUrl: ${JSON.stringify(preset.modelCatalogUrl)},
+    envKey: ${JSON.stringify(preset.envKey)},
+    wireApi: ${JSON.stringify(preset.wireApi)},
+    sourceUrl: ${JSON.stringify(preset.sourceUrl)}
+  }`).join(',\n')
+  const data = `import type { ConfigPreset } from './presets'\n\n// Generated by 执行器供应商. No tokens are included.\nexport const LOCAL_PRESETS: readonly ConfigPreset[] = [\n${entries}\n]\n`
+  try {
+    const result = await files.saveAs({
+      suggestedName: 'presets.local.ts',
+      mimeType: 'text/typescript',
+      data
+    })
+    set(error, null)
+    set(notice, result.status === 'saved'
+      ? '已导出 presets.local.ts；请将条目合并到 src/presets.ts 后提交'
+      : '已取消导出')
+  } catch (err) {
+    set(error, err instanceof Error ? err.message : String(err))
+  }
+}
+
 /** Tap unused provider: enable with remembered/current/first model. */
 async function quickEnable(provider: ProviderInfo): Promise<void> {
   set(selectedProvider, provider.id)
   set(error, null)
   set(notice, null)
   set(modelQuery, '')
+  if (!provider.hasToken) {
+    set(error, provider.envKey ? `请先设置环境变量 ${provider.envKey}，或点击“密钥”直接保存` : '请先点击“密钥”保存访问密钥')
+    return
+  }
   set(modelsLoading, true)
   try {
     const result = await plugin.request('codex.listModels', { providerId: provider.id })
@@ -371,11 +628,24 @@ function tileModelCount(count: number | null | undefined, loading: boolean): str
 }
 
 export function setup(ctx: PanelContext): void {
-  ctx.subscriptions.push(plugin.on('codex.changed', (payload) => set(state, payload)))
+  ctx.subscriptions.push(
+    plugin.on('codex.changed', (payload) => {
+      set(state, payload)
+      void refreshConfigText()
+    })
+  )
   const usageTimer = setInterval(() => {
     void refreshUsage()
   }, 60_000)
-  ctx.subscriptions.push({ dispose: () => clearInterval(usageTimer) })
+  ctx.subscriptions.push({
+    dispose: () => {
+      clearInterval(usageTimer)
+      if (configAutosaveTimer) {
+        clearTimeout(configAutosaveTimer)
+        configAutosaveTimer = null
+      }
+    }
+  })
   void refreshState()
 }
 
@@ -386,6 +656,7 @@ export default function Panel() {
   const isApplying = read(applying)
   const isAddingPreset = read(addingPreset)
   const isConfigSaving = read(configSaving)
+  const isTokenSaving = read(tokenSaving)
   const err = read(error)
   const msg = read(notice)
   const providerId = read(selectedProvider)
@@ -403,12 +674,14 @@ export default function Panel() {
   const selectedProviderInfo = current?.providers.find((p) => p.id === providerId)
   const revealed = read(visibleBalances)
   const dirty = isDirty(current, providerId, modelId)
-  const busy = isLoading || isApplying || isModelsLoading || isAddingPreset || isConfigSaving
+  const busy = isLoading || isApplying || isModelsLoading || isAddingPreset || isConfigSaving || isTokenSaving
   const selectedIsActive = Boolean(selectedProviderInfo && selectedProviderInfo.id === current?.modelProvider)
   const selectOptions = modelSelectOptions(modelList, modelId)
   const lastUsageAttempt = read(usageAttemptAt)
+  const hiddenPresetIds = read(hiddenPresets)
+  const allPresets = [...CONFIG_PRESETS, ...read(customPresets)]
   const presetRows = [
-    ...CONFIG_PRESETS.map((preset) => ({
+    ...allPresets.filter((preset) => !hiddenPresetIds.includes(preset.id)).map((preset) => ({
       preset,
       id: preset.id,
       name: preset.name,
@@ -418,7 +691,7 @@ export default function Panel() {
       configured: Boolean(current?.providers.some((provider) => provider.id === preset.id))
     })),
     ...(current?.providers ?? [])
-      .filter((provider) => !CONFIG_PRESETS.some((preset) => preset.id === provider.id))
+      .filter((provider) => !allPresets.some((preset) => preset.id === provider.id))
       .map((provider) => ({
         preset: null,
         id: provider.id,
@@ -433,7 +706,7 @@ export default function Panel() {
   return (
     <Stack gap="md">
       <Row justify="between" align="center">
-        <Heading level={3}>Codex 供应商</Heading>
+        <Heading level={3}>执行器供应商</Heading>
         <Row gap="xs">
           <IconButton
             icon="gauge"
@@ -489,7 +762,7 @@ export default function Panel() {
         </Row>
 
         <Box direction="row" align="center" gap="none" paddingX="xs" wrap={false}>
-          <Box grow shrink minWidth={0}>
+          <Box width={138} shrink={false}>
             <Text size="xs" muted truncate>名称</Text>
           </Box>
           <Box width={columns.models} shrink={false} align="center">
@@ -513,6 +786,7 @@ export default function Panel() {
           const count = countsById[provider.id]
           const visible = revealed.includes(provider.id)
           const available = usage?.ok && (usage.remaining ?? usage.balance) != null
+          const displayName = provider.name.length > 8 ? `${provider.name.slice(0, 7)}…` : provider.name
           return (
             <Box
               key={provider.id}
@@ -525,19 +799,14 @@ export default function Panel() {
               background={active || selected ? 'card' : 'muted'}
               gap="none"
             >
-              <Box grow shrink minWidth={0} direction="row" align="center" gap="xs">
-                {provider.websiteUrl ? (
-                  <Link href={provider.websiteUrl}>
-                    {provider.name}
-                  </Link>
-                ) : (
-                  <Text size="sm" weight="semibold" truncate>
-                    {provider.name}
-                  </Text>
-                )}
-                {active ? <Badge tone="success">当前</Badge> : null}
-                {selected && !active ? <Badge tone="accent">浏览</Badge> : null}
-                {!provider.hasToken ? <Badge tone="warning">无密钥</Badge> : null}
+              <Box width={138} shrink={false} direction="row" align="center" gap="xs" wrap={false}>
+                <Box width={86} shrink={false}>
+                  {provider.websiteUrl ? (
+                    <Link href={provider.websiteUrl}>{displayName}</Link>
+                  ) : (
+                    <Text size="sm" weight="semibold" truncate>{displayName}</Text>
+                  )}
+                </Box>
               </Box>
               <Box width={columns.models} shrink={false} align="center">
                 <Text size="xs" tone={count == null ? 'warning' : undefined} truncate>
@@ -567,29 +836,94 @@ export default function Panel() {
                 </Button>
               </Box>
               <Box width={columns.action} shrink={false} align="center">
-                <Button
-                  size="xs"
-                  variant={active ? 'ghost' : 'solid'}
-                  tone={active ? 'success' : 'accent'}
-                  tooltip={`${active ? '查看模型' : '启用'} · ${provider.name}`}
-                  disabled={busy}
-                  onPress={() => {
-                    if (active) void selectProvider(provider.id)
-                    else void quickEnable(provider)
-                  }}
-                >
-                  {active ? '查看' : '启用'}
-                </Button>
+                <Row gap="xs" align="center" wrap={false}>
+                  <Button
+                    size="xs"
+                    variant="ghost"
+                    tone={provider.hasToken ? 'success' : 'warning'}
+                    disabled={busy}
+                    onPress={() => beginTokenEdit(provider.id)}
+                  >
+                    {provider.hasToken ? '已配置' : '设置密钥'}
+                  </Button>
+                  <Button size="xs" variant="ghost" tone="danger" disabled={busy} onPress={() => void removeConfigProvider(provider.id)}>
+                    移除
+                  </Button>
+                  <Button
+                    size="xs"
+                    variant={active ? 'ghost' : 'solid'}
+                    tone={active ? 'success' : 'accent'}
+                    tooltip={`${active ? '查看模型' : '启用'} · ${provider.name}`}
+                    disabled={busy}
+                    onPress={() => {
+                      if (active) void selectProvider(provider.id)
+                      else void quickEnable(provider)
+                    }}
+                  >
+                    {active ? '查看' : '启用'}
+                  </Button>
+                </Row>
               </Box>
             </Box>
           )
         })}
+        {read(editingTokenProvider) ? (() => {
+          const provider = current?.providers.find((item) => item.id === read(editingTokenProvider))
+          if (!provider) return null
+          return (
+            <Box background="card" padding="sm" radius="sm" border gap="xs">
+              <Text size="xs" muted>
+                修改 {provider.name} 密钥（留空并保存可清空；不会写入日志或通知）
+              </Text>
+              <Input
+                label="Bearer token"
+                labelHidden={true}
+                type={read(tokenVisible) ? 'text' : 'password'}
+                value={read(tokenDraft)}
+                placeholder={provider.envKey ? `环境变量 ${provider.envKey}（可直接覆盖）` : '输入新的密钥'}
+                disabled={isTokenSaving}
+                onChange={(value) => set(tokenDraft, value)}
+              />
+              <Row gap="xs" align="center">
+                <Button size="xs" variant="ghost" disabled={isTokenSaving} onPress={() => set(tokenVisible, !read(tokenVisible))}>
+                  {read(tokenVisible) ? '隐藏' : '显示'}
+                </Button>
+                <Button size="xs" disabled={isTokenSaving} onPress={() => void saveProviderToken(provider.id)}>
+                  {isTokenSaving ? '保存中…' : '保存密钥'}
+                </Button>
+                <Button size="xs" variant="ghost" disabled={isTokenSaving} onPress={cancelTokenEdit}>
+                  取消
+                </Button>
+              </Row>
+            </Box>
+          )
+        })() : null}
       </Stack>
 
       <Box background="card" padding="md" radius="md" border gap="sm">
-        <Stack gap="xs">
+        <Row justify="between" align="center" gap="sm">
           <Text weight="semibold">可直接预置的 API 供应商</Text>
-        </Stack>
+          <Row gap="xs" align="center" wrap={false}>
+            <Button size="xs" variant="ghost" onPress={() => { set(customFormOpen, !read(customFormOpen)); set(error, null) }}>
+              {read(customFormOpen) ? '取消' : '添加预置'}
+            </Button>
+            <Button size="xs" variant="ghost" onPress={exportCustomPresets}>
+              导出预置
+            </Button>
+          </Row>
+        </Row>
+        {read(customFormOpen) ? (
+          <Box background="muted" padding="sm" radius="sm" gap="xs">
+            <Input label="ID" value={read(customId)} placeholder="例如 my-relay" onChange={(value) => set(customId, value)} />
+            <Input label="名称" value={read(customName)} placeholder="供应商名称" onChange={(value) => set(customName, value)} />
+            <Input label="主页 URL" value={read(customWebsiteUrl)} placeholder="https://example.com" onChange={(value) => set(customWebsiteUrl, value)} />
+            <Input label="base_url" value={read(customBaseUrl)} placeholder="https://api.example.com/v1" onChange={(value) => set(customBaseUrl, value)} />
+            <Input label="model_catalog_url" value={read(customModelCatalogUrl)} placeholder="https://api.example.com/v1/models" onChange={(value) => set(customModelCatalogUrl, value)} />
+            <Input label="env_key（可选）" value={read(customEnvKey)} placeholder="CODEX_MY_RELAY_API_KEY" onChange={(value) => set(customEnvKey, value)} />
+            <Input label="wire_api" value={read(customWireApi)} onChange={(value) => set(customWireApi, value)} />
+            <Button size="xs" disabled={busy} onPress={saveCustomPreset}>保存自定义预置</Button>
+          </Box>
+        ) : null}
         <Stack gap="xs">
           {presetRows.map((row) => {
             return (
@@ -611,9 +945,9 @@ export default function Panel() {
                     {row.websiteUrl ? <Link href={row.websiteUrl}>主页</Link> : null}
                   </Box>
                   <Box width={64} align="center">
-                    {row.configured ? (
-                      <Badge tone="success">已配置</Badge>
-                    ) : (
+                  {row.configured ? (
+                    <Badge tone="success">已配置</Badge>
+                  ) : (
                       <Button
                         size="xs"
                         variant="solid"
@@ -622,8 +956,8 @@ export default function Panel() {
                         onPress={() => {
                           if (row.preset) void addConfigPreset(row.preset)
                         }}
-                      >
-                        加入配置
+                    >
+                      加入配置
                       </Button>
                     )}
                   </Box>
@@ -632,6 +966,11 @@ export default function Panel() {
             )
           })}
         </Stack>
+        {hiddenPresetIds.length > 0 ? (
+          <Button size="xs" variant="ghost" onPress={restorePresets}>
+            恢复隐藏的预置项
+          </Button>
+        ) : null}
       </Box>
 
       <Box background="card" padding="md" radius="md" border gap="sm">
@@ -648,7 +987,10 @@ export default function Panel() {
           rows={12}
           disabled={busy}
           placeholder="正在读取配置…"
-          onChange={(value) => set(configText, value)}
+          onChange={(value) => {
+            set(configText, value)
+            scheduleConfigAutosave()
+          }}
         />
         <Button disabled={busy || !read(configText).trim()} onPress={() => void saveConfig()}>
           {isConfigSaving ? '保存中…' : '保存配置'}
@@ -665,8 +1007,19 @@ export default function Panel() {
               {modelList.length > 0 ? ` · ${modelList.length} 个可选` : ''}
             </Text>
           </Stack>
-          {isModelsLoading ? <Spinner label="加载模型" labelHidden={true} /> : null}
+          <Row gap="xs" align="center">
+            <Button size="xs" variant="ghost" disabled={busy} onPress={() => void refreshCurrentModels()}>
+              刷新模型目录
+            </Button>
+            <Button size="xs" variant="ghost" disabled={busy} onPress={() => void syncModelsToExecutors()}>
+              同步到执行器模型列表
+            </Button>
+            {isModelsLoading ? <Spinner label="加载模型" labelHidden={true} /> : null}
+          </Row>
         </Row>
+        <Text size="xs" muted>
+          {supportedExecutorsHint()}
+        </Text>
 
         {selectOptions.length > 0 ? (
           <Select

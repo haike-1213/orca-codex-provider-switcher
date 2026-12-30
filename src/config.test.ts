@@ -1,5 +1,5 @@
 import { assert, test } from 'orca/testing'
-import { addProviderPreset, applySelection, parseProviders, parseSnapshot, setTopLevelString } from './config'
+import { addProviderPreset, applySelection, parseProviders, parseSnapshot, removeProvider, setProviderToken, setTopLevelString } from './config'
 
 const SAMPLE = `model_provider = "OpenAI"
 model = "gpt-5.6-sol"
@@ -59,3 +59,35 @@ test('adds a provider preset without a token and is idempotent', () => {
   assert.equal(parseProviders(added)[0].modelCatalogUrl, input.modelCatalogUrl)
   assert.equal(addProviderPreset(added, input), added)
 })
+
+test('sets and clears a provider token without changing other sections', () => {
+  const withToken = setProviderToken(SAMPLE, 'OpenAI', 'sk-new-value')
+  assert.equal(parseProviders(withToken)[0].bearerToken, 'sk-new-value')
+  const cleared = setProviderToken(withToken, 'OpenAI', '')
+  assert.equal(parseProviders(cleared)[0].bearerToken, null)
+  assert.ok(cleared.includes('[features]'))
+})
+
+test('direct token disables env_key and clearing can restore it', () => {
+  const seeded = addProviderPreset('[features]\ngoals = true\n', {
+    id: 'flyapi',
+    name: '飞速API',
+    baseUrl: 'https://flyapi.pro/v1',
+    modelCatalogUrl: 'https://flyapi.pro/v1/models',
+    envKey: 'CODEX_FLYAPI_API_KEY',
+    wireApi: 'responses'
+  })
+  const direct = setProviderToken(seeded, 'flyapi', 'sk-direct', 'CODEX_FLYAPI_API_KEY')
+  assert.equal(parseProviders(direct)[0].bearerToken, 'sk-direct')
+  assert.equal(parseProviders(direct)[0].envKey, null)
+  const cleared = setProviderToken(direct, 'flyapi', '', 'CODEX_FLYAPI_API_KEY')
+  assert.equal(parseProviders(cleared)[0].bearerToken, null)
+  assert.equal(parseProviders(cleared)[0].envKey, 'CODEX_FLYAPI_API_KEY')
+})
+
+test('removes an unused provider but blocks the active one', () => {
+  const removed = removeProvider(SAMPLE, 'sub2api')
+  assert.equal(parseProviders(removed).length, 1)
+  assert.throws(() => removeProvider(SAMPLE, 'OpenAI'), /不能移除当前正在使用的供应商/)
+})
+

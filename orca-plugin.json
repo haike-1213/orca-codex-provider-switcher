@@ -1,9 +1,9 @@
 {
   "manifestVersion": 2,
   "id": "codex-provider-switcher",
-  "name": "Codex 供应商切换",
-  "version": "0.5.5",
-  "description": "单行切换 Codex 供应商；余额默认 ****，点击显示；模型数/今日/启用在行尾。",
+  "name": "执行器供应商",
+  "version": "0.6.0",
+  "description": "切换执行器供应商与模型；同步模型列表到 Codex / Claude；余额默认 ****，点击显示。",
   "license": "MIT",
   "engines": {
     "orca": ">=1.4.300"
@@ -15,7 +15,7 @@
     "panels": [
       {
         "id": "codex-provider-switcher",
-        "title": "Codex 供应商",
+        "title": "执行器供应商",
         "icon": "blocks",
         "entry": "src/panel.tsx",
         "ui": "components"
@@ -25,7 +25,7 @@
       {
         "id": "codex-provider",
         "text": "供应商",
-        "tooltip": "当前 Codex 供应商与模型",
+        "tooltip": "当前执行器供应商与模型",
         "alignment": "left"
       }
     ]

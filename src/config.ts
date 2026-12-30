@@ -92,6 +92,44 @@ export function addProviderPreset(
   return `${text.replace(/\s*$/, '')}\n\n${section}`
 }
 
+export function setProviderToken(text: string, providerId: string, token: string, envKey?: string): string {
+  const sectionRe = /^\[model_providers\.([^\]]+)\]\s*$/gm
+  const matches = [...text.matchAll(sectionRe)]
+  const match = matches.find((item) => item[1].trim() === providerId)
+  if (!match) throw Object.assign(new Error(`Unknown provider: ${providerId}`), { code: 'unknown_provider' })
+  const start = match.index! + match[0].length
+  const end = matches[matches.indexOf(match) + 1]?.index ?? text.length
+  const body = text.slice(start, end)
+  const tokenRe = /^experimental_bearer_token\s*=\s*.*(?:\r?\n)?/m
+  const trimmed = token.trim()
+  let nextBody: string
+  const envRe = /^env_key\s*=\s*.*(?:\r?\n)?/m
+  if (!trimmed) {
+    nextBody = body.replace(tokenRe, '')
+    if (envKey && !envRe.test(nextBody)) nextBody = `\nenv_key = ${JSON.stringify(envKey)}${nextBody.startsWith('\n') ? '' : '\n'}${nextBody}`
+  } else {
+    const line = `experimental_bearer_token = ${JSON.stringify(trimmed)}`
+    const withoutEnv = body.replace(envRe, '')
+    if (tokenRe.test(withoutEnv)) nextBody = withoutEnv.replace(tokenRe, `${line}\n`)
+    else nextBody = `\n${line}${withoutEnv.startsWith('\n') ? '' : '\n'}${withoutEnv}`
+  }
+  return text.slice(0, start) + nextBody + text.slice(end)
+}
+
+export function removeProvider(text: string, providerId: string): string {
+  if (getTopLevelString(text, 'model_provider') === providerId) {
+    throw Object.assign(new Error('不能移除当前正在使用的供应商，请先切换'), { code: 'active_provider' })
+  }
+  const sectionRe = /^\[model_providers\.([^\]]+)\]\s*$/gm
+  const matches = [...text.matchAll(sectionRe)]
+  const index = matches.findIndex((item) => item[1].trim() === providerId)
+  if (index < 0) throw Object.assign(new Error(`Unknown provider: ${providerId}`), { code: 'unknown_provider' })
+  const start = matches[index].index!
+  const end = matches[index + 1]?.index ?? text.length
+  return `${text.slice(0, start)}${text.slice(end)}`.replace(/\n{3,}/g, '\n\n')
+}
+
+
 export function getTopLevelString(text: string, key: string): string | null {
   const re = new RegExp(`^${escapeRegExp(key)}\\s*=\\s*("(?:\\\\.|[^"\\\\])*"|'(?:\\\\.|[^'\\\\])*')\\s*$`, 'm')
   const match = text.match(re)
