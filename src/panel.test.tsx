@@ -127,8 +127,11 @@ test('balances stay private and follow provider IDs through refresh, reorder and
   await view.press(second)
   assert.deepEqual(view.persisted.plugin['visible-balances'], [])
   assert.equal(/0\.0123|2285/.test(JSON.stringify(view.tree())), false)
-  await view.press({ type: 'Link', text: '新名称' })
+  await view.press({ type: 'Button', text: '新名称' })
   assert.equal(host.callsOf('shell.openExternal').length, 1)
+  assert.deepEqual(host.callsOf('shell.openExternal')[0], {
+    url: 'https://sub2api.jrtz.top/'
+  })
   await view.press({ text: '查看' })
   assert.equal(current.modelProvider, 'OpenAI')
 

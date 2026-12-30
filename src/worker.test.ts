@@ -4,12 +4,22 @@ import os from 'node:os'
 import path from 'node:path'
 import * as main from './worker'
 
-function writeTempConfig(): string {
+function assertJsonSafe(value: unknown, label: string): void {
+  const encoded = JSON.stringify(value)
+  assert.ok(encoded, `${label} must serialize`)
+  assert.equal(encoded.includes('undefined'), false, `${label} must not contain undefined`)
+  assert.deepEqual(JSON.parse(encoded), value)
+}
+
+function writeTempConfig(options?: { modelCatalogJson?: string }): string {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'orca-codex-switcher-'))
   const configPath = path.join(dir, 'config.toml')
+  const catalogLine = options?.modelCatalogJson
+    ? `model_catalog_json = ${JSON.stringify(options.modelCatalogJson)}\n`
+    : ''
   fs.writeFileSync(
     configPath,
-    `model_provider = "OpenAI"
+    `${catalogLine}model_provider = "OpenAI"
 model = "gpt-5.6-sol"
 
 [model_providers.OpenAI]
@@ -66,5 +76,49 @@ test('reads provider display names and applies selection', async () => {
     if (previous === undefined) delete process.env.CODEX_HOME
     else process.env.CODEX_HOME = previous
     fs.rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test('syncModels returns JSON-safe executor results and defaults model_catalog_json', async () => {
+  const dir = writeTempConfig()
+  const previous = process.env.CODEX_HOME
+  const previousHome = process.env.HOME
+  const previousUserProfile = process.env.USERPROFILE
+  const fakeHome = fs.mkdtempSync(path.join(os.tmpdir(), 'orca-codex-home-'))
+  const originalFetch = globalThis.fetch
+  globalThis.fetch = async () =>
+    Response.json({
+      data: [
+        { id: 'gpt-6.3-astra', display_name: 'GPT 6.3 Astra' },
+        { id: 'gpt-6.1-sol' }
+      ]
+    })
+  process.env.CODEX_HOME = dir
+  process.env.HOME = fakeHome
+  process.env.USERPROFILE = fakeHome
+  try {
+    const host = mockHost({ storage: {} })
+    const worker = await mountWorker(main, { host })
+    const synced = await worker.request('codex.syncModels', { providerId: 'sub2api' })
+    assertJsonSafe(synced, 'codex.syncModels')
+    assert.equal(synced.models.length, 2)
+    const codex = synced.executors.find((item) => item.id === 'codex')
+    assert.ok(codex?.ok)
+    assert.ok(typeof codex?.path === 'string' && codex.path.endsWith('models.json'))
+    assert.ok(fs.existsSync(codex!.path!))
+    const configText = fs.readFileSync(path.join(dir, 'config.toml'), 'utf8')
+    assert.ok(configText.includes('model_catalog_json'))
+    assert.ok(synced.executors.every((item) => item.path === undefined || typeof item.path === 'string'))
+    await worker.deactivate()
+  } finally {
+    globalThis.fetch = originalFetch
+    if (previous === undefined) delete process.env.CODEX_HOME
+    else process.env.CODEX_HOME = previous
+    if (previousHome === undefined) delete process.env.HOME
+    else process.env.HOME = previousHome
+    if (previousUserProfile === undefined) delete process.env.USERPROFILE
+    else process.env.USERPROFILE = previousUserProfile
+    fs.rmSync(dir, { recursive: true, force: true })
+    fs.rmSync(fakeHome, { recursive: true, force: true })
   }
 })

@@ -7,6 +7,7 @@ import {
   Checkbox,
   files,
   Heading,
+  host,
   IconButton,
   Input,
   Link,
@@ -909,7 +910,16 @@ export default function Panel() {
               <Box width={138} shrink={false} direction="row" align="center" gap="xs" wrap={false}>
                 <Box width={86} shrink={false}>
                   {provider.websiteUrl ? (
-                    <Link href={provider.websiteUrl}>{displayName}</Link>
+                    <Button
+                      size="xs"
+                      variant="ghost"
+                      tooltip={`打开 ${provider.name} 主页`}
+                      onPress={() => {
+                        void host.call('shell.openExternal', { url: provider.websiteUrl! })
+                      }}
+                    >
+                      {displayName}
+                    </Button>
                   ) : (
                     <Text size="sm" weight="semibold" truncate>{displayName}</Text>
                   )}

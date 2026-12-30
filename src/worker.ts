@@ -1,4 +1,5 @@
 import fs from 'node:fs'
+import path from 'node:path'
 import type { OrcaWorkerApi } from 'orca/worker'
 import {
   applySelection,
@@ -8,6 +9,7 @@ import {
   parseSnapshot,
   readConfigText,
   resolveConfigPath,
+  setTopLevelString,
   writeConfigText,
   type CodexConfigSnapshot,
   type ProviderInfo
@@ -22,6 +24,21 @@ import { checkSelfUpdate, updateSelfPlugin } from './self-update'
 const UPDATE_NOTIFIED_KEY = 'updateNotifiedVersion'
 
 const LAST_MODELS = 'lastModelsByProvider'
+
+/** Orca validates panel RPC answers with z.json(); `undefined` fields are rejected. */
+function asPluginJson<T>(value: T): T {
+  return JSON.parse(JSON.stringify(value)) as T
+}
+
+function executorResult(
+  id: ExecutorSyncResult['id'],
+  label: string,
+  ok: boolean,
+  detail: string,
+  path?: string
+): ExecutorSyncResult {
+  return path ? { id, label, ok, detail, path } : { id, label, ok, detail }
+}
 
 function toPublicState(snapshot: CodexConfigSnapshot): CodexState {
   return {
@@ -113,25 +130,19 @@ function modelSlug(modelId: string): string {
   return modelId
 }
 
+function defaultCodexModelsPath(configPath: string): string {
+  return path.join(path.dirname(configPath), 'models.json')
+}
+
 function syncCodexModelsJson(
   configPath: string,
   provider: ProviderInfo,
   models: ModelInfo[]
 ): ExecutorSyncResult & { added: number; replaced: number; total: number; models: ModelInfo[] } {
   const text = readConfigText(configPath)
-  const catalogPath = getTopLevelString(text, 'model_catalog_json')
-  if (!catalogPath) {
-    return {
-      id: 'codex',
-      label: 'Codex',
-      ok: false,
-      detail: '配置没有 model_catalog_json，无法同步 Codex',
-      added: 0,
-      replaced: 0,
-      total: 0,
-      models
-    }
-  }
+  const configuredPath = getTopLevelString(text, 'model_catalog_json')
+  const catalogPath = configuredPath || defaultCodexModelsPath(configPath)
+  const ensuredCatalogKey = !configuredPath
   let catalog: { models?: unknown[] } = {}
   if (fs.existsSync(catalogPath)) {
     try {
@@ -171,16 +182,22 @@ function syncCodexModelsJson(
   })
   const orderedSupplier = supplier.map((item, index) => ({ ...item, priority: index }))
   const next = { ...catalog, models: orderedSupplier }
+  fs.mkdirSync(path.dirname(catalogPath), { recursive: true })
   const backup = `${catalogPath}.${new Date().toISOString().replace(/[:.]/g, '-')}.bak`
   if (fs.existsSync(catalogPath)) fs.copyFileSync(catalogPath, backup)
   const tmp = `${catalogPath}.${process.pid}.${Date.now()}.tmp`
   fs.writeFileSync(tmp, `${JSON.stringify(next, null, 2)}\n`, 'utf8')
   fs.renameSync(tmp, catalogPath)
+  if (ensuredCatalogKey) {
+    writeConfigText(setTopLevelString(text, 'model_catalog_json', catalogPath), configPath)
+  }
   return {
     id: 'codex',
     label: 'Codex',
     ok: true,
-    detail: `已替换 models.json（保留 ${addedModels.length}，移除 ${existing.length}）`,
+    detail: ensuredCatalogKey
+      ? `已写入 ${catalogPath}，并补上 model_catalog_json（${addedModels.length} 个）`
+      : `已替换 models.json（保留 ${addedModels.length}，移除 ${existing.length}）`,
     path: catalogPath,
     added: addedModels.length,
     replaced: existing.length,
@@ -214,16 +231,14 @@ async function syncModelsToExecutors(
   const executors: ExecutorSyncResult[] = []
 
   const codex = syncCodexModelsJson(configPath, provider, result.models)
-  executors.push({
-    id: codex.id,
-    label: codex.label,
-    ok: codex.ok,
-    detail: codex.detail,
-    path: codex.path
-  })
+  executors.push(
+    executorResult(codex.id, codex.label, codex.ok, codex.detail, codex.path)
+  )
 
   const claude = syncClaudeModelPicker(provider, result.models, defaultModel)
-  executors.push(claude)
+  executors.push(
+    executorResult(claude.id, claude.label, claude.ok, claude.detail, claude.path)
+  )
   // Do not await Orca probe here — it can take tens of seconds and freezes the
   // panel request (Orca then suspends the panel as unresponsive).
   if (claude.ok) {
@@ -232,12 +247,9 @@ async function syncModelsToExecutors(
         console.warn(`[执行器供应商] Claude/Orca 探测：${probe.detail}`)
       }
     })
-    executors.push({
-      id: 'claude',
-      label: 'Claude / Orca',
-      ok: true,
-      detail: '已后台触发 Orca Claude 模型探测（不阻塞面板）'
-    })
+    executors.push(
+      executorResult('claude', 'Claude / Orca', true, '已后台触发 Orca Claude 模型探测（不阻塞面板）')
+    )
   }
 
   if (!executors.some((item) => item.ok)) {
@@ -307,16 +319,16 @@ async function writeLastModel(
 export default function activate(orca: OrcaWorkerApi): void {
   orca.panels.handle('codex.getConfigText', async () => {
     const configPath = resolveConfigPath()
-    return { configPath, text: readConfigText(configPath) }
+    return asPluginJson({ configPath, text: readConfigText(configPath) })
   })
 
   orca.panels.handle('codex.saveConfig', async ({ text }) => {
     const configPath = resolveConfigPath()
     writeConfigText(text, configPath)
     const state = toPublicState(parseSnapshot(text, configPath))
-    orca.panels.post('codex.changed', state)
+    orca.panels.post('codex.changed', asPluginJson(state))
     await updateStatusBar(orca, state)
-    return state
+    return asPluginJson(state)
   })
 
   orca.panels.handle('codex.setProviderToken', async ({ providerId, token, envKey }) => {
@@ -325,9 +337,9 @@ export default function activate(orca: OrcaWorkerApi): void {
     const nextText = setProviderToken(current, providerId, token, envKey)
     writeConfigText(nextText, configPath)
     const state = toPublicState(parseSnapshot(nextText, configPath))
-    orca.panels.post('codex.changed', state)
+    orca.panels.post('codex.changed', asPluginJson(state))
     await updateStatusBar(orca, state)
-    return state
+    return asPluginJson(state)
   })
 
   orca.panels.handle('codex.removeProvider', async ({ providerId }) => {
@@ -336,36 +348,40 @@ export default function activate(orca: OrcaWorkerApi): void {
     const nextText = removeProvider(current, providerId)
     writeConfigText(nextText, configPath)
     const state = toPublicState(parseSnapshot(nextText, configPath))
-    orca.panels.post('codex.changed', state)
+    orca.panels.post('codex.changed', asPluginJson(state))
     await updateStatusBar(orca, state)
-    return state
+    return asPluginJson(state)
   })
 
 
   orca.panels.handle('codex.getState', async () => {
     const state = loadState()
     await updateStatusBar(orca, state)
-    return state
+    return asPluginJson(state)
   })
 
   orca.panels.handle('codex.listModels', async ({ providerId }) => {
     const configPath = resolveConfigPath()
     const snapshot = parseSnapshot(readConfigText(configPath), configPath)
     const provider = findProvider(snapshot.providers, providerId)
-    return listModelsForProvider(provider)
+    return asPluginJson(await listModelsForProvider(provider))
   })
 
   orca.panels.handle('codex.syncModels', async ({ providerId }) => {
-    return syncModelsToExecutors(resolveConfigPath(), providerId)
+    return asPluginJson(await syncModelsToExecutors(resolveConfigPath(), providerId))
   })
 
-  orca.panels.handle('codex.getLastModels', async () => ({
-    byProvider: await readLastModels(orca)
-  }))
+  orca.panels.handle('codex.getLastModels', async () =>
+    asPluginJson({
+      byProvider: await readLastModels(orca)
+    })
+  )
 
-  orca.panels.handle('codex.setLastModel', async ({ providerId, model }) => ({
-    byProvider: await writeLastModel(orca, providerId, model)
-  }))
+  orca.panels.handle('codex.setLastModel', async ({ providerId, model }) =>
+    asPluginJson({
+      byProvider: await writeLastModel(orca, providerId, model)
+    })
+  )
 
   orca.panels.handle('codex.getUsage', async (input = {}) => {
     const configPath = resolveConfigPath()
@@ -376,7 +392,7 @@ export default function activate(orca: OrcaWorkerApi): void {
       : snapshot.providers
     const usages = await Promise.all(targets.map((provider) => fetchProviderUsage(provider)))
 
-    return { usages }
+    return asPluginJson({ usages })
   })
 
   orca.panels.handle('codex.apply', async ({ providerId, model, reviewModel }) => {
@@ -390,14 +406,14 @@ export default function activate(orca: OrcaWorkerApi): void {
     writeConfigText(nextText, configPath)
     await writeLastModel(orca, providerId, model)
     const state = toPublicState(parseSnapshot(nextText, configPath))
-    orca.panels.post('codex.changed', state)
+    orca.panels.post('codex.changed', asPluginJson(state))
     await updateStatusBar(orca, state)
     void notify(
       orca,
       '执行器供应商已切换',
       `${providerDisplayName(state)} · ${state.model}\n请重启相关执行器会话后生效。`
     )
-    return state
+    return asPluginJson(state)
   })
 
   orca.panels.handle('codex.addPreset', async (input) => {
@@ -406,8 +422,8 @@ export default function activate(orca: OrcaWorkerApi): void {
     const nextText = addProviderPreset(current, input)
     if (nextText !== current) writeConfigText(nextText, configPath)
     const state = toPublicState(parseSnapshot(nextText, configPath))
-    orca.panels.post('codex.changed', state)
-    return state
+    orca.panels.post('codex.changed', asPluginJson(state))
+    return asPluginJson(state)
   })
 
   orca.panels.handle('codex.updatePlugin', async () => {
@@ -418,10 +434,10 @@ export default function activate(orca: OrcaWorkerApi): void {
         await orca.storage.set(UPDATE_NOTIFIED_KEY, result.version)
       }
     }
-    return result
+    return asPluginJson(result)
   })
 
-  orca.panels.handle('codex.checkUpdate', async () => checkSelfUpdate())
+  orca.panels.handle('codex.checkUpdate', async () => asPluginJson(await checkSelfUpdate()))
 
   async function maybeNotifyUpdateAvailable(): Promise<void> {
     try {
