@@ -90,7 +90,9 @@ test('syncModels returns JSON-safe executor results and defaults model_catalog_j
     Response.json({
       data: [
         { id: 'gpt-6.3-astra', display_name: 'GPT 6.3 Astra' },
-        { id: 'gpt-6.1-sol' }
+        { id: 'gpt-6.1-sol' },
+        { id: 'deepseek-v4.1-flash' },
+        { id: 'gpt-image-2' }
       ]
     })
   process.env.CODEX_HOME = dir
@@ -101,11 +103,29 @@ test('syncModels returns JSON-safe executor results and defaults model_catalog_j
     const worker = await mountWorker(main, { host })
     const synced = await worker.request('codex.syncModels', { providerId: 'sub2api' })
     assertJsonSafe(synced, 'codex.syncModels')
-    assert.equal(synced.models.length, 2)
+    assert.equal(synced.models.length, 4)
     const codex = synced.executors.find((item) => item.id === 'codex')
     assert.ok(codex?.ok)
     assert.ok(typeof codex?.path === 'string' && codex.path.endsWith('models.json'))
     assert.ok(fs.existsSync(codex!.path!))
+    const claude = synced.executors.find((item) => item.id === 'claude')
+    assert.ok(claude?.ok)
+    assert.match(String(claude?.detail || ''), /默认 deepseek-v4\.1-flash/)
+    const claudeSettings = JSON.parse(
+      fs.readFileSync(path.join(fakeHome, '.claude', 'settings.json'), 'utf8')
+    ) as {
+      model: string
+      env: Record<string, string>
+      modelPicker: { options: Array<{ model: string }> }
+      apiKeyHelper?: string
+    }
+    assert.equal(claudeSettings.model, 'deepseek-v4.1-flash')
+    assert.equal(claudeSettings.env.ANTHROPIC_AUTH_TOKEN, 'sk-other')
+    assert.equal(claudeSettings.apiKeyHelper, undefined)
+    assert.equal(
+      claudeSettings.modelPicker.options.some((item) => item.model === 'gpt-image-2'),
+      false
+    )
     const configText = fs.readFileSync(path.join(dir, 'config.toml'), 'utf8')
     assert.ok(configText.includes('model_catalog_json'))
     assert.ok(synced.executors.every((item) => item.path === undefined || typeof item.path === 'string'))

@@ -8,12 +8,52 @@ import type { ExecutorSyncResult, ModelInfo } from './protocol'
 
 export type { ExecutorSyncResult }
 
+/** Prefer these for Claude agent sessions when the supplier catalog has them. */
+export const CLAUDE_STABLE_DEFAULTS = [
+  'deepseek-v4.1-flash',
+  'deepseek-v4-flash',
+  'MiniMax-M4',
+  'qwen3.8-flash'
+] as const
+
 function claudeSettingsPath(): string {
   return path.join(os.homedir(), '.claude', 'settings.json')
 }
 
 function stripV1(baseUrl: string): string {
   return baseUrl.replace(/\/+$/, '').replace(/\/v1$/i, '')
+}
+
+/** Image / embedding / audio IDs are not usable as Claude agent chat models. */
+export function isClaudeChatModel(modelId: string): boolean {
+  const id = modelId.trim().toLowerCase()
+  if (!id) return false
+  if (/gpt-image/i.test(id)) return false
+  if (/(^|[-_/])(image|dall-?e|tts|whisper|embedding|embed|moderation|asr)([-_/]|$)/i.test(id)) {
+    return false
+  }
+  return true
+}
+
+export function filterClaudeChatModels(models: ModelInfo[]): ModelInfo[] {
+  return models.filter((model) => isClaudeChatModel(model.id))
+}
+
+/**
+ * Pick a Claude default that stays usable for long agent turns.
+ * Prefer known-stable chat models on the same supplier; fall back to the
+ * Codex selection only when it is chat-capable.
+ */
+export function pickClaudeDefaultModel(models: ModelInfo[], preferred?: string | null): string | null {
+  const chat = filterClaudeChatModels(models)
+  if (chat.length === 0) return null
+  const ids = new Set(chat.map((model) => model.id))
+  for (const id of CLAUDE_STABLE_DEFAULTS) {
+    if (ids.has(id)) return id
+  }
+  const preferredId = preferred?.trim()
+  if (preferredId && ids.has(preferredId)) return preferredId
+  return chat[0]?.id ?? null
 }
 
 export function syncClaudeModelPicker(
@@ -50,32 +90,47 @@ export function syncClaudeModelPicker(
     }
   }
 
-  const defaultId = defaultModel?.trim() || models[0]?.id
+  const chatModels = filterClaudeChatModels(models)
+  const defaultId = pickClaudeDefaultModel(chatModels, defaultModel)
   if (!defaultId) {
     return {
       id: 'claude',
       label: 'Claude',
       ok: false,
-      detail: '没有可写入的模型',
+      detail: '没有可写入的 Claude 对话模型（已排除 image / embedding 等）',
       path: settingsPath
     }
   }
 
-  const env = {
-    ...((settings.env && typeof settings.env === 'object' ? settings.env : {}) as Record<string, string>),
+  const prevEnv =
+    settings.env && typeof settings.env === 'object' ? (settings.env as Record<string, string>) : {}
+  const env: Record<string, string> = {
+    ...prevEnv,
     ANTHROPIC_BASE_URL: stripV1(provider.baseUrl),
     ANTHROPIC_DEFAULT_OPUS_MODEL: defaultId,
     ANTHROPIC_DEFAULT_SONNET_MODEL: defaultId,
-    ANTHROPIC_DEFAULT_HAIKU_MODEL: defaultId
+    ANTHROPIC_DEFAULT_HAIKU_MODEL: defaultId,
+    // First-byte timeout for slow gateways; does not cap stream duration.
+    API_TIMEOUT_MS: prevEnv.API_TIMEOUT_MS || '1200000'
   }
-  delete env.ANTHROPIC_API_KEY
-  delete env.ANTHROPIC_AUTH_TOKEN
+
+  // Direct bearer auth is more stable than apiKeyHelper for fixed supplier tokens.
+  if (provider.bearerToken) {
+    env.ANTHROPIC_AUTH_TOKEN = provider.bearerToken
+    // Some Anthropic-compatible gateways still require x-api-key.
+    env.ANTHROPIC_API_KEY = provider.bearerToken
+    delete env.CLAUDE_GATEWAY_CONFIG
+    delete settings.apiKeyHelper
+  } else {
+    delete env.ANTHROPIC_API_KEY
+    delete env.ANTHROPIC_AUTH_TOKEN
+  }
 
   settings.env = env
   settings.model = defaultId
   settings.modelPicker = {
     replaceBuiltInOptions: true,
-    options: models.map((model) => ({
+    options: chatModels.map((model) => ({
       model: model.id,
       label: `${provider.name} · ${model.displayName || model.id}`,
       description: `供应商同步 · ${provider.name} · ${model.id}`,
@@ -87,11 +142,13 @@ export function syncClaudeModelPicker(
   fs.writeFileSync(tmp, `${JSON.stringify(settings, null, 2)}\n`, 'utf8')
   fs.renameSync(tmp, settingsPath)
 
+  const skipped = models.length - chatModels.length
+  const skipNote = skipped > 0 ? `，跳过 ${skipped} 个非对话模型` : ''
   return {
     id: 'claude',
     label: 'Claude',
     ok: true,
-    detail: `已写入 modelPicker（${models.length} 个），默认 ${defaultId}`,
+    detail: `已写入 modelPicker（${chatModels.length} 个）${skipNote}，默认 ${defaultId}`,
     path: settingsPath
   }
 }
