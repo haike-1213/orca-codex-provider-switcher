@@ -75,7 +75,15 @@ declare module 'orca' {
       output: CodexState
     }
     'codex.addPreset': {
-      input: { id: string; name: string; baseUrl: string; modelCatalogUrl: string; envKey: string; wireApi: string }
+      input: {
+        id: string
+        name: string
+        baseUrl: string
+        modelCatalogUrl: string
+        envKey: string
+        wireApi: string
+        websiteUrl?: string | null
+      }
       output: CodexState
     }
     /** Remembers the last model used with a provider for one-tap switches. */

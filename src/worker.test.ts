@@ -31,6 +31,16 @@ experimental_bearer_token = "sk-test"
 name = "Sub2API"
 base_url = "https://sub2api.jrtz.top/v1"
 experimental_bearer_token = "sk-other"
+
+[model_providers.custom]
+name = "CDK"
+base_url = "https://api.cdk.rest/v1"
+experimental_bearer_token = "sk-cdk"
+
+[model_providers.a6api]
+name = "A6API"
+base_url = "https://api-a6api.asia/v1"
+experimental_bearer_token = "sk-a6"
 `,
     'utf8'
   )
@@ -52,6 +62,8 @@ test('reads provider display names and applies selection', async () => {
     assert.equal(state.providers[0].host, 'xuanshutang.com')
     assert.equal(state.providers[0].websiteUrl, 'https://xuanshutang.com/')
     assert.equal(state.providers[1].websiteUrl, 'https://sub2api.jrtz.top/')
+    assert.equal(state.providers[2].websiteUrl, 'https://www.cdkapi.com/')
+    assert.equal(state.providers[3].websiteUrl, 'https://a6api.ai/')
 
     const next = await worker.request('codex.apply', {
       providerId: 'sub2api',

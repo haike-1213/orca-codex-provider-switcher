@@ -54,9 +54,19 @@ test('inserts missing top-level keys', () => {
 })
 
 test('adds a provider preset without a token and is idempotent', () => {
-  const input = { id: 'woofapi', name: 'WoofAPI', baseUrl: 'https://api.woofapi.com/v1', modelCatalogUrl: 'https://api.woofapi.com/v1/models', envKey: 'CODEX_WOOFAPI_API_KEY', wireApi: 'responses' }
+  const input = {
+    id: 'woofapi',
+    name: 'WoofAPI',
+    baseUrl: 'https://api.woofapi.com/v1',
+    modelCatalogUrl: 'https://api.woofapi.com/v1/models',
+    envKey: 'CODEX_WOOFAPI_API_KEY',
+    wireApi: 'responses',
+    websiteUrl: 'https://woofapi.com'
+  }
   const added = addProviderPreset('[features]\ngoals = true\n', input)
   assert.equal(parseProviders(added)[0].modelCatalogUrl, input.modelCatalogUrl)
+  assert.equal(parseProviders(added)[0].websiteUrl, input.websiteUrl)
+  assert.ok(added.includes('website_url = "https://woofapi.com"'))
   assert.equal(addProviderPreset(added, input), added)
 })
 

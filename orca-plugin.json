@@ -2,7 +2,7 @@
   "manifestVersion": 2,
   "id": "codex-provider-switcher",
   "name": "执行器供应商",
-  "version": "0.6.5",
+  "version": "0.6.6",
   "description": "切换执行器供应商与模型；同步模型列表到 Codex / Claude（Claude 直写鉴权、跳过 image 模型、优先稳定默认）；余额默认 ****，点击显示；可检查并一键更新插件。",
   "license": "MIT",
   "engines": {

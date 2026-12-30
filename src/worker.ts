@@ -16,10 +16,21 @@ import {
 } from './config'
 import { getTopLevelString } from './config'
 import { hostLabel, websiteUrl } from './hosts'
+import { CONFIG_PRESETS } from './presets'
 import type { CodexState, ExecutorSyncResult, ModelInfo } from './protocol'
 import { fetchProviderUsage } from './usage'
 import { refreshOrcaClaudeModels, syncClaudeModelPicker } from './executors'
 import { checkSelfUpdate, updateSelfPlugin } from './self-update'
+
+function resolveWebsiteUrl(provider: ProviderInfo): string | null {
+  const fromPreset = CONFIG_PRESETS.find(
+    (preset) =>
+      preset.id === provider.id ||
+      preset.baseUrl === provider.baseUrl ||
+      preset.modelCatalogUrl === provider.modelCatalogUrl
+  )
+  return websiteUrl(provider.baseUrl || provider.modelCatalogUrl, provider.websiteUrl || fromPreset?.websiteUrl)
+}
 
 const UPDATE_NOTIFIED_KEY = 'updateNotifiedVersion'
 
@@ -53,7 +64,7 @@ function toPublicState(snapshot: CodexConfigSnapshot): CodexState {
       modelCatalogUrl: p.modelCatalogUrl,
       host: hostLabel(p.baseUrl || p.modelCatalogUrl),
       envKey: p.envKey,
-      websiteUrl: websiteUrl(p.baseUrl || p.modelCatalogUrl),
+      websiteUrl: resolveWebsiteUrl(p),
       hasToken: Boolean(p.bearerToken)
     }))
   }

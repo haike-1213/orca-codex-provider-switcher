@@ -7,6 +7,8 @@ export type ProviderInfo = {
   name: string
   baseUrl: string | null
   modelCatalogUrl: string | null
+  /** Optional public homepage; ignored by Codex, used by this plugin. */
+  websiteUrl: string | null
   envKey: string | null
   wireApi: string | null
   bearerToken: string | null
@@ -76,15 +78,25 @@ export function applySelection(
 
 export function addProviderPreset(
   text: string,
-  input: { id: string; name: string; baseUrl: string; modelCatalogUrl: string; envKey: string; wireApi: string }
+  input: {
+    id: string
+    name: string
+    baseUrl: string
+    modelCatalogUrl: string
+    envKey: string
+    wireApi: string
+    websiteUrl?: string | null
+  }
 ): string {
   if (!/^[A-Za-z0-9_-]+$/.test(input.id)) throw Object.assign(new Error(`Invalid provider id: ${input.id}`), { code: 'invalid_provider_id' })
   if (parseProviders(text).some((provider) => provider.id === input.id)) return text
+  const website = input.websiteUrl?.trim()
   const section = [
     `[model_providers.${input.id}]`,
     `name = ${JSON.stringify(input.name)}`,
     `base_url = ${JSON.stringify(input.baseUrl)}`,
     `model_catalog_url = ${JSON.stringify(input.modelCatalogUrl)}`,
+    ...(website ? [`website_url = ${JSON.stringify(website)}`] : []),
     `env_key = ${JSON.stringify(input.envKey)}`,
     `wire_api = ${JSON.stringify(input.wireApi)}`,
     ''
@@ -181,6 +193,7 @@ export function parseProviders(text: string): ProviderInfo[] {
       name: getSectionString(body, 'name') ?? id,
       baseUrl: getSectionString(body, 'base_url'),
       modelCatalogUrl: getSectionString(body, 'model_catalog_url'),
+      websiteUrl: getSectionString(body, 'website_url'),
       envKey,
       wireApi: getSectionString(body, 'wire_api'),
       bearerToken: configuredToken || (envKey ? process.env[envKey]?.trim() || null : null),

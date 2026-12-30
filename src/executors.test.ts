@@ -64,6 +64,7 @@ test('syncClaudeModelPicker writes bearer auth and skips image models', () => {
         name: 'Sub2API',
         baseUrl: 'https://sub2api.jrtz.top/v1',
         modelCatalogUrl: 'https://sub2api.jrtz.top/v1/models',
+        websiteUrl: null,
         envKey: null,
         wireApi: 'responses',
         bearerToken: 'sk-test-token',
