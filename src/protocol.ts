@@ -89,6 +89,18 @@ declare module 'orca' {
       input: { providerId?: string } | undefined
       output: { usages: ProviderUsage[] }
     }
+    /** Runs `orca plugin update` for this plugin (or installs from GitHub if missing). */
+    'codex.updatePlugin': {
+      output: {
+        ok: boolean
+        status: 'updated' | 'up-to-date' | 'approval_required' | 'error'
+        pluginKey?: string
+        version?: string
+        previousVersion?: string
+        message: string
+        approveCommand?: string
+      }
+    }
   }
   interface PluginPanelEvents {
     'codex.changed': CodexState

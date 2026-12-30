@@ -17,6 +17,7 @@ import { hostLabel, websiteUrl } from './hosts'
 import type { CodexState, ExecutorSyncResult, ModelInfo } from './protocol'
 import { fetchProviderUsage } from './usage'
 import { refreshOrcaClaudeModels, syncClaudeModelPicker } from './executors'
+import { updateSelfPlugin } from './self-update'
 
 const LAST_MODELS = 'lastModelsByProvider'
 
@@ -405,6 +406,14 @@ export default function activate(orca: OrcaWorkerApi): void {
     const state = toPublicState(parseSnapshot(nextText, configPath))
     orca.panels.post('codex.changed', state)
     return state
+  })
+
+  orca.panels.handle('codex.updatePlugin', async () => {
+    const result = await updateSelfPlugin()
+    if (result.ok) {
+      void notify(orca, '执行器供应商已更新', result.message)
+    }
+    return result
   })
 
   try {

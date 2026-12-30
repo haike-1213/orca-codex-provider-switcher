@@ -3,6 +3,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { spawn } from 'node:child_process'
 import type { ProviderInfo } from './config'
+import { resolveOrcaBin } from './orca-cli'
 import type { ExecutorSyncResult, ModelInfo } from './protocol'
 
 export type { ExecutorSyncResult }
@@ -93,19 +94,6 @@ export function syncClaudeModelPicker(
     detail: `已写入 modelPicker（${models.length} 个），默认 ${defaultId}`,
     path: settingsPath
   }
-}
-
-function resolveOrcaBin(): string | null {
-  const candidates = [
-    process.env.ORCA_BIN,
-    path.join('D:', 'app', 'Orca', 'resources', 'bin', 'orca.exe'),
-    'orca'
-  ].filter(Boolean) as string[]
-  for (const candidate of candidates) {
-    if (candidate === 'orca') return candidate
-    if (fs.existsSync(candidate)) return candidate
-  }
-  return null
 }
 
 /** Best-effort: ask Orca to re-probe Claude so the Chat model picker refreshes. */

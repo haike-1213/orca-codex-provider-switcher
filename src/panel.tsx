@@ -33,6 +33,7 @@ const modelsLoading = atom(false)
 const usageLoading = atom(false)
 const countsLoading = atom(false)
 const applying = atom(false)
+const updatingPlugin = atom(false)
 const addingPreset = atom(false)
 const configText = atom('')
 const configSaving = atom(false)
@@ -142,6 +143,26 @@ async function refreshModelCounts(providers: ProviderInfo[]): Promise<void> {
     set(modelCounts, next)
   } finally {
     set(countsLoading, false)
+  }
+}
+
+async function updatePlugin(): Promise<void> {
+  set(updatingPlugin, true)
+  set(error, null)
+  set(notice, null)
+  try {
+    const result = await plugin.request('codex.updatePlugin')
+    if (result.ok) {
+      set(notice, result.message)
+    } else if (result.status === 'approval_required') {
+      set(error, result.message)
+    } else {
+      set(error, result.message)
+    }
+  } catch (err) {
+    set(error, err instanceof Error ? err.message : String(err))
+  } finally {
+    set(updatingPlugin, false)
   }
 }
 
@@ -654,6 +675,7 @@ export default function Panel() {
   const isLoading = read(loading)
   const isModelsLoading = read(modelsLoading)
   const isApplying = read(applying)
+  const isUpdatingPlugin = read(updatingPlugin)
   const isAddingPreset = read(addingPreset)
   const isConfigSaving = read(configSaving)
   const isTokenSaving = read(tokenSaving)
@@ -674,7 +696,14 @@ export default function Panel() {
   const selectedProviderInfo = current?.providers.find((p) => p.id === providerId)
   const revealed = read(visibleBalances)
   const dirty = isDirty(current, providerId, modelId)
-  const busy = isLoading || isApplying || isModelsLoading || isAddingPreset || isConfigSaving || isTokenSaving
+  const busy =
+    isLoading ||
+    isApplying ||
+    isUpdatingPlugin ||
+    isModelsLoading ||
+    isAddingPreset ||
+    isConfigSaving ||
+    isTokenSaving
   const selectedIsActive = Boolean(selectedProviderInfo && selectedProviderInfo.id === current?.modelProvider)
   const selectOptions = modelSelectOptions(modelList, modelId)
   const lastUsageAttempt = read(usageAttemptAt)
@@ -708,6 +737,14 @@ export default function Panel() {
       <Row justify="between" align="center">
         <Heading level={3}>执行器供应商</Heading>
         <Row gap="xs">
+          <IconButton
+            icon="download"
+            label="更新插件"
+            tooltip="运行 orca plugin update，从原安装源拉取最新版"
+            size="sm"
+            disabled={busy}
+            onPress={() => void updatePlugin()}
+          />
           <IconButton
             icon="gauge"
             label="刷新额度"
