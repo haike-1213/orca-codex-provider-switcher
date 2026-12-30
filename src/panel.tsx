@@ -34,6 +34,13 @@ const usageLoading = atom(false)
 const countsLoading = atom(false)
 const applying = atom(false)
 const updatingPlugin = atom(false)
+const updateCheck = atom<{
+  available: boolean
+  currentVersion: string
+  latestVersion: string | null
+  message: string
+} | null>(null)
+const updateCheckLoading = atom(false)
 const addingPreset = atom(false)
 const configText = atom('')
 const configSaving = atom(false)
@@ -146,6 +153,31 @@ async function refreshModelCounts(providers: ProviderInfo[]): Promise<void> {
   }
 }
 
+async function checkPluginUpdate(options: { quiet?: boolean } = {}): Promise<void> {
+  set(updateCheckLoading, true)
+  try {
+    const result = await plugin.request('codex.checkUpdate')
+    set(updateCheck, {
+      available: result.available,
+      currentVersion: result.currentVersion,
+      latestVersion: result.latestVersion,
+      message: result.message
+    })
+    if (!options.quiet && result.ok && !result.available) {
+      set(notice, result.message)
+    }
+    if (!options.quiet && !result.ok && result.message) {
+      set(error, result.message)
+    }
+  } catch (err) {
+    if (!options.quiet) {
+      set(error, err instanceof Error ? err.message : String(err))
+    }
+  } finally {
+    set(updateCheckLoading, false)
+  }
+}
+
 async function updatePlugin(): Promise<void> {
   set(updatingPlugin, true)
   set(error, null)
@@ -154,6 +186,7 @@ async function updatePlugin(): Promise<void> {
     const result = await plugin.request('codex.updatePlugin')
     if (result.ok) {
       set(notice, result.message)
+      await checkPluginUpdate({ quiet: true })
     } else if (result.status === 'approval_required') {
       set(error, result.message)
     } else {
@@ -658,9 +691,13 @@ export function setup(ctx: PanelContext): void {
   const usageTimer = setInterval(() => {
     void refreshUsage()
   }, 60_000)
+  const updateTimer = setInterval(() => {
+    void checkPluginUpdate({ quiet: true })
+  }, 6 * 60 * 60_000)
   ctx.subscriptions.push({
     dispose: () => {
       clearInterval(usageTimer)
+      clearInterval(updateTimer)
       if (configAutosaveTimer) {
         clearTimeout(configAutosaveTimer)
         configAutosaveTimer = null
@@ -668,6 +705,7 @@ export function setup(ctx: PanelContext): void {
     }
   })
   void refreshState()
+  void checkPluginUpdate({ quiet: true })
 }
 
 export default function Panel() {
@@ -676,6 +714,8 @@ export default function Panel() {
   const isModelsLoading = read(modelsLoading)
   const isApplying = read(applying)
   const isUpdatingPlugin = read(updatingPlugin)
+  const pluginUpdate = read(updateCheck)
+  const isUpdateCheckLoading = read(updateCheckLoading)
   const isAddingPreset = read(addingPreset)
   const isConfigSaving = read(configSaving)
   const isTokenSaving = read(tokenSaving)
@@ -735,12 +775,25 @@ export default function Panel() {
   return (
     <Stack gap="md">
       <Row justify="between" align="center">
-        <Heading level={3}>执行器供应商</Heading>
+        <Row gap="xs" align="center">
+          <Heading level={3}>执行器供应商</Heading>
+          {pluginUpdate?.available ? (
+            <Badge tone="warning">新版本 {pluginUpdate.latestVersion}</Badge>
+          ) : pluginUpdate?.currentVersion ? (
+            <Badge tone="neutral">v{pluginUpdate.currentVersion}</Badge>
+          ) : null}
+        </Row>
         <Row gap="xs">
           <IconButton
             icon="download"
             label="更新插件"
-            tooltip="运行 orca plugin update，从原安装源拉取最新版"
+            tooltip={
+              pluginUpdate?.available
+                ? `${pluginUpdate.message}；点击立即更新`
+                : isUpdateCheckLoading
+                  ? '正在检查更新…'
+                  : pluginUpdate?.message || '运行 orca plugin update，从原安装源拉取最新版'
+            }
             size="sm"
             disabled={busy}
             onPress={() => void updatePlugin()}
@@ -763,6 +816,23 @@ export default function Panel() {
           />
         </Row>
       </Row>
+      {pluginUpdate?.available ? (
+        <Callout tone="warning" title={`有新版本 ${pluginUpdate.latestVersion}`} icon="download">
+          <Stack gap="xs">
+            <Text size="sm">
+              当前 {pluginUpdate.currentVersion}，可一键更新到 {pluginUpdate.latestVersion}。
+            </Text>
+            <Button
+              size="sm"
+              icon="download"
+              disabled={busy}
+              onPress={() => void updatePlugin()}
+            >
+              {isUpdatingPlugin ? '更新中…' : '立即更新'}
+            </Button>
+          </Stack>
+        </Callout>
+      ) : null}
       {isLoading && !current ? (
         <Spinner label="读取配置…" />
       ) : (

@@ -5,6 +5,35 @@ import { spawn } from 'node:child_process'
 /** Manifest `id`; publisher prefix varies (`local.`, `haike-1213.`, …). */
 export const PLUGIN_ID = 'codex-provider-switcher'
 
+/** Keep in sync with `orca-plugin.json` `version`. */
+export const PACKAGE_VERSION = '0.6.2'
+
+export const GITHUB_REPO = 'haike-1213/orca-codex-provider-switcher'
+export const REMOTE_MANIFEST_URL =
+  `https://raw.githubusercontent.com/${GITHUB_REPO}/main/orca-plugin.json`
+
+/** Compare dotted versions (`1.2.3` / `v1.2.3`); prerelease suffixes ignored for ordering. */
+export function compareSemver(a: string, b: string): number {
+  const parts = (value: string) =>
+    value
+      .trim()
+      .replace(/^v/i, '')
+      .split(/[.+-]/)
+      .map((part) => {
+        const n = Number.parseInt(part, 10)
+        return Number.isFinite(n) ? n : 0
+      })
+  const left = parts(a)
+  const right = parts(b)
+  const len = Math.max(left.length, right.length)
+  for (let i = 0; i < len; i++) {
+    const diff = (left[i] ?? 0) - (right[i] ?? 0)
+    if (diff > 0) return 1
+    if (diff < 0) return -1
+  }
+  return 0
+}
+
 export function resolveOrcaBin(): string | null {
   const candidates = [
     process.env.ORCA_CLI_COMMAND,

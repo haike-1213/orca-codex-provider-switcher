@@ -101,6 +101,18 @@ declare module 'orca' {
         approveCommand?: string
       }
     }
+    /** Compares installed version with GitHub main `orca-plugin.json`. */
+    'codex.checkUpdate': {
+      output: {
+        ok: boolean
+        available: boolean
+        currentVersion: string
+        latestVersion: string | null
+        pluginKey?: string
+        message: string
+        checkedAt: number
+      }
+    }
   }
   interface PluginPanelEvents {
     'codex.changed': CodexState

@@ -17,7 +17,9 @@ import { hostLabel, websiteUrl } from './hosts'
 import type { CodexState, ExecutorSyncResult, ModelInfo } from './protocol'
 import { fetchProviderUsage } from './usage'
 import { refreshOrcaClaudeModels, syncClaudeModelPicker } from './executors'
-import { updateSelfPlugin } from './self-update'
+import { checkSelfUpdate, updateSelfPlugin } from './self-update'
+
+const UPDATE_NOTIFIED_KEY = 'updateNotifiedVersion'
 
 const LAST_MODELS = 'lastModelsByProvider'
 
@@ -412,13 +414,36 @@ export default function activate(orca: OrcaWorkerApi): void {
     const result = await updateSelfPlugin()
     if (result.ok) {
       void notify(orca, '执行器供应商已更新', result.message)
+      if (result.status === 'updated' && result.version) {
+        await orca.storage.set(UPDATE_NOTIFIED_KEY, result.version)
+      }
     }
     return result
   })
+
+  orca.panels.handle('codex.checkUpdate', async () => checkSelfUpdate())
+
+  async function maybeNotifyUpdateAvailable(): Promise<void> {
+    try {
+      const check = await checkSelfUpdate()
+      if (!check.ok || !check.available || !check.latestVersion) return
+      const already = await orca.storage.get(UPDATE_NOTIFIED_KEY)
+      if (already === check.latestVersion) return
+      await orca.storage.set(UPDATE_NOTIFIED_KEY, check.latestVersion)
+      void notify(
+        orca,
+        '执行器供应商有新版本',
+        `${check.message}\n打开面板点「更新插件」即可升级。`
+      )
+    } catch {
+      // optional
+    }
+  }
 
   try {
     void updateStatusBar(orca, loadState())
   } catch {
     // config may be missing
   }
+  void maybeNotifyUpdateAvailable()
 }

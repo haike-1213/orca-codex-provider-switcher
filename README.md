@@ -17,6 +17,7 @@ Orca 侧栏插件：一键切换执行器供应商（读写 Codex `model_provide
 - 状态栏显示当前执行器供应商，提示中包含模型，不显示余额
 - 「同步到执行器模型列表」写入 Codex `models.json` 与 Claude `modelPicker`，并尽量触发 Orca 对 Claude 的模型探测
 - 面板标题旁「更新插件」：执行 `orca plugin update`（本地/dev 重拷文件夹，Git 安装拉最新分支或版本标签）；若本机没有安装副本则尝试 `orca plugin install haike-1213/orca-codex-provider-switcher`
+- 打开面板与启动 worker 时对照 GitHub `main` 的版本；有新版本会在面板提示，并桌面通知一次
 
 ## Install
 

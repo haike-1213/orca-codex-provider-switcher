@@ -1,4 +1,12 @@
-import { PLUGIN_ID, parseOrcaJson, runOrca } from './orca-cli'
+import {
+  GITHUB_REPO,
+  PACKAGE_VERSION,
+  PLUGIN_ID,
+  REMOTE_MANIFEST_URL,
+  compareSemver,
+  parseOrcaJson,
+  runOrca
+} from './orca-cli'
 
 export type PluginUpdateResult = {
   ok: boolean
@@ -8,6 +16,16 @@ export type PluginUpdateResult = {
   previousVersion?: string
   message: string
   approveCommand?: string
+}
+
+export type PluginUpdateCheck = {
+  ok: boolean
+  available: boolean
+  currentVersion: string
+  latestVersion: string | null
+  pluginKey?: string
+  message: string
+  checkedAt: number
 }
 
 type ListedPlugin = {
@@ -63,6 +81,64 @@ async function listSelfPlugins(): Promise<{ plugins: ListedPlugin[]; error?: str
     }
   }
   return { plugins: parsed.result.plugins.filter(isSelfPlugin) }
+}
+
+async function fetchRemoteVersion(): Promise<{ version: string | null; error?: string }> {
+  try {
+    const response = await fetch(REMOTE_MANIFEST_URL, {
+      headers: { Accept: 'application/json', 'User-Agent': 'orca-codex-provider-switcher' },
+      signal: AbortSignal.timeout(15_000)
+    })
+    if (!response.ok) {
+      return { version: null, error: `读取 GitHub 清单失败 HTTP ${response.status}` }
+    }
+    const json = (await response.json()) as { version?: unknown }
+    const version = typeof json.version === 'string' ? json.version.trim() : ''
+    if (!version) return { version: null, error: 'GitHub 清单没有 version' }
+    return { version }
+  } catch (error) {
+    return {
+      version: null,
+      error: error instanceof Error ? error.message : String(error)
+    }
+  }
+}
+
+function pickInstalled(plugins: ListedPlugin[]): ListedPlugin | null {
+  if (plugins.length === 0) return null
+  return [...plugins].sort((a, b) => Number(b.isDev) - Number(a.isDev))[0] ?? null
+}
+
+/** Compare installed version with GitHub `main` manifest. */
+export async function checkSelfUpdate(): Promise<PluginUpdateCheck> {
+  const checkedAt = Date.now()
+  const listed = await listSelfPlugins()
+  const installed = pickInstalled(listed.plugins)
+  const currentVersion = installed?.version?.trim() || PACKAGE_VERSION
+  const remote = await fetchRemoteVersion()
+  if (!remote.version) {
+    return {
+      ok: false,
+      available: false,
+      currentVersion,
+      latestVersion: null,
+      pluginKey: installed?.pluginKey,
+      message: remote.error || listed.error || '无法检查更新',
+      checkedAt
+    }
+  }
+  const available = compareSemver(remote.version, currentVersion) > 0
+  return {
+    ok: true,
+    available,
+    currentVersion,
+    latestVersion: remote.version,
+    pluginKey: installed?.pluginKey,
+    message: available
+      ? `发现新版本 ${remote.version}（当前 ${currentVersion}）`
+      : `已是最新 ${currentVersion}`,
+    checkedAt
+  }
 }
 
 function formatUpdateMessage(result: NonNullable<UpdateResponse['result']>): string {
@@ -159,7 +235,7 @@ export async function updateSelfPlugin(): Promise<PluginUpdateResult> {
 
   if (listed.plugins.length === 0) {
     const install = await runOrca(
-      ['plugin', 'install', 'haike-1213/orca-codex-provider-switcher', '--json'],
+      ['plugin', 'install', GITHUB_REPO, '--json'],
       { timeoutMs: 180_000 }
     )
     const parsed =
