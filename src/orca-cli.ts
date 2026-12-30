@@ -15,9 +15,7 @@ export function resolveOrcaBin(): string | null {
   ].filter((value): value is string => Boolean(value && value.trim()))
 
   for (const candidate of candidates) {
-    if (candidate === 'orca' || candidate.endsWith(`${path.sep}orca`) || candidate === 'orca.exe') {
-      return candidate
-    }
+    if (candidate === 'orca' || candidate === 'orca.exe') return candidate
     if (fs.existsSync(candidate)) return candidate
   }
   return null
