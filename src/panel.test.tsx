@@ -1,5 +1,6 @@
 import { assert, mockHost, mount, test } from 'orca/testing'
 import * as panel from './panel'
+import { MODEL_SELECT_LIMIT, modelSelectOptions } from './panel'
 import type { CodexState } from './protocol'
 
 const sample: CodexState = {
@@ -150,4 +151,27 @@ test('balances stay private and follow provider IDs through refresh, reorder and
   assert.deepEqual(view.warnings, [])
   assert.deepEqual(view.errors, [])
   await view.unmount()
+})
+
+test('model select options filter and cap long catalogs', () => {
+  const catalog = Array.from({ length: MODEL_SELECT_LIMIT + 12 }, (_, index) => ({
+    id: `model-${String(index).padStart(3, '0')}`,
+    displayName: index === 7 ? 'Special Seven' : undefined
+  }))
+  const unfiltered = modelSelectOptions(catalog, 'model-007')
+  assert.equal(unfiltered.matched, catalog.length)
+  assert.equal(unfiltered.truncated, true)
+  assert.equal(unfiltered.options.length, MODEL_SELECT_LIMIT)
+  assert.equal(unfiltered.options[0]?.value, 'model-000')
+  assert.ok(unfiltered.options[0]?.label.startsWith(' 1. '))
+  assert.ok(unfiltered.options[9]?.label.startsWith('10. '))
+
+  const filtered = modelSelectOptions(catalog, 'custom-id', 'seven')
+  assert.equal(filtered.matched, 1)
+  assert.equal(filtered.truncated, false)
+  assert.equal(filtered.options[0]?.value, 'custom-id')
+  assert.equal(filtered.options[1]?.value, 'model-007')
+  assert.equal(filtered.options[0]?.label, '1. custom-id（自定义）')
+  assert.ok(filtered.options[1]?.label.includes('Special Seven'))
+  assert.ok(filtered.options[1]?.label.startsWith('2. '))
 })

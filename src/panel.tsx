@@ -632,18 +632,52 @@ function isDirty(current: CodexState | null, providerId: string, model: string):
   return current.modelProvider !== providerId || current.model !== model.trim()
 }
 
-function modelSelectOptions(
+/** Orca Select is not virtualized; long catalogs make wheel scrolling stutter. */
+export const MODEL_SELECT_LIMIT = 40
+
+function modelOptionLabel(model: ModelInfo): string {
+  return model.displayName && model.displayName !== model.id
+    ? `${model.id}（${model.displayName}）`
+    : model.id
+}
+
+export function modelSelectOptions(
   catalog: ModelInfo[],
-  selectedId: string
-): { value: string; label: string }[] {
-  const options = catalog.map((m) => ({
-    value: m.id,
-    label: m.displayName && m.displayName !== m.id ? `${m.id}（${m.displayName}）` : m.id
+  selectedId: string,
+  query = '',
+  limit = MODEL_SELECT_LIMIT
+): { options: { value: string; label: string }[]; matched: number; truncated: boolean } {
+  const needle = query.trim().toLowerCase()
+  const matches = needle
+    ? catalog.filter((model) => {
+        const hay = `${model.id} ${model.displayName || ''}`.toLowerCase()
+        return hay.includes(needle)
+      })
+    : catalog
+
+  const capped = matches.slice(0, Math.max(1, limit))
+  const options = capped.map((model) => ({
+    value: model.id,
+    label: modelOptionLabel(model)
   }))
-  if (selectedId && !catalog.some((m) => m.id === selectedId)) {
-    options.unshift({ value: selectedId, label: `${selectedId}（自定义）` })
+
+  if (selectedId && !options.some((option) => option.value === selectedId)) {
+    const selected = catalog.find((model) => model.id === selectedId)
+    options.unshift({
+      value: selectedId,
+      label: selected ? modelOptionLabel(selected) : `${selectedId}（自定义）`
+    })
   }
-  return options
+
+  const width = String(options.length).length
+  return {
+    options: options.map((option, index) => ({
+      value: option.value,
+      label: `${String(index + 1).padStart(width, ' ')}. ${option.label}`
+    })),
+    matched: matches.length,
+    truncated: matches.length > capped.length
+  }
 }
 
 function balanceTone(usage: ProviderUsage | undefined): 'success' | 'warning' | 'danger' | 'neutral' {
@@ -746,7 +780,8 @@ export default function Panel() {
     isConfigSaving ||
     isTokenSaving
   const selectedIsActive = Boolean(selectedProviderInfo && selectedProviderInfo.id === current?.modelProvider)
-  const selectOptions = modelSelectOptions(modelList, modelId)
+  const selectResult = modelSelectOptions(modelList, modelId, query)
+  const selectOptions = selectResult.options
   const lastUsageAttempt = read(usageAttemptAt)
   const hiddenPresetIds = read(hiddenPresets)
   const allPresets = [...CONFIG_PRESETS, ...read(customPresets)]
@@ -1138,28 +1173,10 @@ export default function Panel() {
           {supportedExecutorsHint()}
         </Text>
 
-        {selectOptions.length > 0 ? (
-          <Select
-            label="模型目录"
-            value={modelId || undefined}
-            placeholder={isModelsLoading ? '加载中…' : '从目录选择'}
-            options={selectOptions}
-            disabled={busy || isModelsLoading}
-            onChange={(value) => {
-              set(selectedModel, value)
-              set(modelQuery, '')
-            }}
-          />
-        ) : (
-          <Text muted size="xs">
-            {modelHint || '该站暂无目录，请输入自定义模型 ID'}
-          </Text>
-        )}
-
         <Input
-          label="自定义模型 ID"
+          label="筛选 / 自定义模型 ID"
           value={query}
-          placeholder="目录没有时在此输入，回车选用"
+          placeholder="输入关键字缩小目录，或回车选用自定义 ID"
           disabled={busy}
           onChange={(value) => set(modelQuery, value)}
           onSubmit={(value) => {
@@ -1169,6 +1186,37 @@ export default function Panel() {
             set(modelQuery, '')
           }}
         />
+
+        {selectOptions.length > 0 ? (
+          <Stack gap="xs">
+            <Select
+              label="模型目录"
+              value={modelId || undefined}
+              placeholder={isModelsLoading ? '加载中…' : query.trim() ? '从筛选结果选择' : '从目录选择'}
+              options={selectOptions}
+              disabled={busy || isModelsLoading}
+              onChange={(value) => {
+                set(selectedModel, value)
+                set(modelQuery, '')
+              }}
+            />
+            <Text size="xs" muted>
+              {query.trim()
+                ? selectResult.truncated
+                  ? `筛选到 ${selectResult.matched} 个，下拉只显示前 ${MODEL_SELECT_LIMIT} 个`
+                  : `筛选到 ${selectResult.matched} 个`
+                : selectResult.truncated
+                  ? `目录共 ${modelList.length} 个，下拉只显示前 ${MODEL_SELECT_LIMIT} 个（输入关键字可继续缩小）`
+                  : modelHint || `${modelList.length} 个模型`}
+            </Text>
+          </Stack>
+        ) : (
+          <Text muted size="xs">
+            {modelList.length > 0 && query.trim()
+              ? '没有匹配的模型，改关键字或回车把当前输入当作自定义 ID'
+              : modelHint || '该站暂无目录，请输入自定义模型 ID'}
+          </Text>
+        )}
 
         <Checkbox
           label="同步 review_model"
