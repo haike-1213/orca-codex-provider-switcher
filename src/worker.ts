@@ -20,7 +20,7 @@ import { CONFIG_PRESETS } from './presets'
 import type { CodexState, ExecutorSyncResult, ModelInfo } from './protocol'
 import { fetchProviderUsage } from './usage'
 import { refreshOrcaClaudeModels, syncClaudeModelPicker } from './executors'
-import { probeOrcaCli } from './orca-cli'
+import { listInstalledAgents, probeOrcaCli } from './orca-cli'
 import { checkSelfUpdate, probeSelfInstall, updateSelfPlugin } from './self-update'
 
 function resolveWebsiteUrl(provider: ProviderInfo): string | null {
@@ -453,6 +453,14 @@ export default function activate(orca: OrcaWorkerApi): void {
 
   orca.panels.handle('codex.probeCli', async () => {
     const [cli, install] = await Promise.all([probeOrcaCli(), probeSelfInstall()])
+    const agentsProbe = cli.available
+      ? await listInstalledAgents()
+      : {
+          ok: false as const,
+          agents: [] as Array<{ id: string; name: string; default: boolean }>,
+          error: cli.error || 'orca CLI 不可用，无法列出 Agent CLI',
+          checkedAt: Date.now()
+        }
     const parts: string[] = []
     if (cli.available) {
       parts.push(cli.version ? `orca CLI 可用 · ${cli.version}` : 'orca CLI 可用')
@@ -464,6 +472,15 @@ export default function activate(orca: OrcaWorkerApi): void {
     } else if (install.sourceKind) {
       parts.push(`安装源：${install.sourceKind}`)
     }
+    if (agentsProbe.ok) {
+      parts.push(
+        agentsProbe.agents.length
+          ? `Agent CLI ${agentsProbe.agents.length} 个`
+          : '未检测到可用 Agent CLI'
+      )
+    } else if (agentsProbe.error) {
+      parts.push(`Agent CLI：${agentsProbe.error}`)
+    }
     return asPluginJson({
       ok: cli.ok,
       available: cli.available,
@@ -471,6 +488,8 @@ export default function activate(orca: OrcaWorkerApi): void {
       version: cli.version,
       ...(cli.error ? { error: cli.error } : {}),
       checkedAt: cli.checkedAt,
+      agents: agentsProbe.agents,
+      ...(agentsProbe.error ? { agentsError: agentsProbe.error } : {}),
       install,
       message: parts.join('；')
     })

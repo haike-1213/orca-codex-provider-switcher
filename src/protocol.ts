@@ -121,7 +121,7 @@ declare module 'orca' {
         checkedAt: number
       }
     }
-    /** Probes whether `orca` CLI is runnable and how this plugin is installed. */
+    /** Probes whether `orca` CLI is runnable, installed agent CLIs, and plugin install source. */
     'codex.probeCli': {
       output: {
         ok: boolean
@@ -130,6 +130,8 @@ declare module 'orca' {
         version: string | null
         error?: string
         checkedAt: number
+        agents: Array<{ id: string; name: string; default: boolean }>
+        agentsError?: string
         install: {
           pluginKey: string | null
           version: string | null

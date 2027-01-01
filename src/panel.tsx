@@ -48,6 +48,8 @@ const cliProbe = atom<{
   version: string | null
   message: string
   error?: string
+  agents: Array<{ id: string; name: string; default: boolean }>
+  agentsError?: string
   install: {
     pluginKey: string | null
     version: string | null
@@ -208,6 +210,8 @@ async function probeCli(options: { quiet?: boolean } = {}): Promise<void> {
       bin: result.bin,
       version: result.version,
       message: result.message,
+      agents: result.agents ?? [],
+      ...(result.agentsError ? { agentsError: result.agentsError } : {}),
       ...(result.error ? { error: result.error } : {}),
       install: result.install
     })
@@ -872,7 +876,7 @@ export default function Panel() {
           {cli ? (
             <Badge tone={cli.available ? 'success' : 'danger'}>
               {cli.available
-                ? `CLI ${cli.version || '可用'}`
+                ? `CLI ${cli.version || '可用'}${cli.agents.length ? ` · Agent ${cli.agents.length}` : ''}`
                 : 'CLI 不可用'}
             </Badge>
           ) : isCliProbeLoading ? (
@@ -885,8 +889,8 @@ export default function Panel() {
             label="检测 CLI"
             tooltip={
               isCliProbeLoading
-                ? '正在检测 orca CLI…'
-                : cli?.message || '检测 orca CLI 是否可用，并显示插件安装源'
+                ? '正在检测 orca CLI 与已安装 Agent…'
+                : cli?.message || '检测 orca CLI、列出可用 Agent CLI，并显示插件安装源'
             }
             size="sm"
             disabled={busy}
@@ -924,14 +928,44 @@ export default function Panel() {
           />
         </Row>
       </Row>
-      {cli && (!cli.available || cli.install.isLocalPath) ? (
+      {cli ? (
         <Callout
-          tone={cli.available ? 'warning' : 'danger'}
-          title={cli.available ? '本地路径安装' : 'orca CLI 不可用'}
+          tone={cli.available ? (cli.install.isLocalPath ? 'warning' : 'neutral') : 'danger'}
+          title={
+            !cli.available
+              ? 'orca CLI 不可用'
+              : cli.install.isLocalPath
+                ? '可用 Agent CLI · 本地路径安装'
+                : '可用 Agent CLI'
+          }
           icon="terminal"
         >
           <Stack gap="xs">
-            <Text size="sm">{cli.message}</Text>
+            {cli.available ? (
+              <Text size="sm" weight="semibold">
+                {cli.agents.length
+                  ? `已安装 ${cli.agents.length} 个 Agent CLI`
+                  : '未检测到可用 Agent CLI'}
+              </Text>
+            ) : null}
+            {cli.available && cli.agents.length ? (
+              <Row gap="xs" wrap={true}>
+                {cli.agents.map((agent) => (
+                  <Badge key={agent.id} tone={agent.default ? 'success' : 'neutral'}>
+                    {agent.name}
+                    {agent.default ? ' · 默认' : ''}
+                  </Badge>
+                ))}
+              </Row>
+            ) : (
+              <Text size="sm">
+                {cli.agentsError ||
+                  (cli.available ? 'Settings → Agents 可能已全部关闭，或本机尚未安装对应 CLI。' : cli.message)}
+              </Text>
+            )}
+            <Text size="xs" muted>
+              {cli.message}
+            </Text>
             {cli.bin ? (
               <Text size="xs" muted>
                 路径：{cli.bin}
@@ -943,12 +977,16 @@ export default function Panel() {
                 「立即更新」只会刷新本目录；要升到 GitHub 新版本请先 git pull，再点更新或「检测
                 CLI」。
               </Text>
-            ) : (
+            ) : !cli.available ? (
               <Text size="xs" muted>
                 请确认 Orca 已安装，或设置环境变量 ORCA_BIN / ORCA_CLI_COMMAND。
               </Text>
-            )}
+            ) : null}
           </Stack>
+        </Callout>
+      ) : isCliProbeLoading ? (
+        <Callout tone="neutral" title="正在检测可用 Agent CLI…" icon="terminal">
+          <Spinner label="检测 CLI…" />
         </Callout>
       ) : null}
       {pluginUpdate?.available ? (

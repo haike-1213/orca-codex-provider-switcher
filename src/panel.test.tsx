@@ -56,6 +56,11 @@ test('balances stay private and follow provider IDs through refresh, reorder and
         bin: 'orca',
         version: '1.4.329',
         checkedAt: Date.now(),
+        agents: [
+          { id: 'claude', name: 'Claude', default: true },
+          { id: 'codex', name: 'Codex', default: false },
+          { id: 'opencode', name: 'OpenCode', default: false }
+        ],
         install: {
           pluginKey: 'local.codex-provider-switcher',
           version: '0.6.9',
@@ -65,7 +70,7 @@ test('balances stay private and follow provider IDs through refresh, reorder and
           isLocalPath: false,
           isDev: false
         },
-        message: 'orca CLI 可用 · 1.4.329；安装源：github'
+        message: 'orca CLI 可用 · 1.4.329；安装源：github；Agent CLI 3 个'
       }),
       'codex.getUsage': () => ({
         usages: [
@@ -116,6 +121,13 @@ test('balances stay private and follow provider IDs through refresh, reorder and
 
   let view = await mount(panel, { host })
   await view.settled()
+  await view.press({ label: '检测 CLI' })
+  await view.settled()
+  assert.ok(view.find({ text: '已安装 3 个 Agent CLI' }))
+  assert.ok(view.find({ text: 'Claude · 默认' }))
+  assert.ok(view.find({ text: 'Codex' }))
+  assert.ok(view.find({ text: 'OpenCode' }))
+  assert.ok(view.find({ text: /CLI 1\.4\.329 · Agent 3/ }))
   assert.ok(view.find({ text: '玄书堂' }))
   assert.ok(view.find({ text: 'gpt-6.1-sol' }))
   assert.ok(view.find({ text: /全部供应商|已同步|当前生效/ }))

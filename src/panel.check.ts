@@ -35,7 +35,37 @@ const requests: MockRequests = {
   },
   'codex.getLastModels': { byProvider: {} },
   'codex.getUsage': { usages },
-  'codex.listModels': { source: 'catalog', models: [{ id: 'demo-model' }, { id: 'demo-fast' }] }
+  'codex.listModels': { source: 'catalog', models: [{ id: 'demo-model' }, { id: 'demo-fast' }] },
+  'codex.probeCli': {
+    ok: true,
+    available: true,
+    bin: 'orca',
+    version: '1.4.329',
+    checkedAt: 0,
+    agents: [
+      { id: 'claude', name: 'Claude', default: true },
+      { id: 'codex', name: 'Codex', default: false },
+      { id: 'opencode', name: 'OpenCode', default: false }
+    ],
+    install: {
+      pluginKey: 'local.codex-provider-switcher',
+      version: '0.6.9',
+      sourceKind: 'github',
+      sourcePath: null,
+      sourceReference: 'haike-1213/fm-orca-codex-provider-switcher',
+      isLocalPath: false,
+      isDev: false
+    },
+    message: 'orca CLI 可用 · 1.4.329；安装源：github；Agent CLI 3 个'
+  },
+  'codex.checkUpdate': {
+    ok: true,
+    available: false,
+    currentVersion: '0.6.9',
+    latestVersion: '0.6.9',
+    message: '已是最新 0.6.9',
+    checkedAt: 0
+  }
 }
 
 export default defineCheck({

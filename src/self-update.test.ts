@@ -1,5 +1,11 @@
 import { assert, test } from 'orca/testing'
-import { PLUGIN_ID, compareSemver, parseOrcaJson, resolveOrcaBin } from './orca-cli'
+import {
+  PLUGIN_ID,
+  compareSemver,
+  parseInstalledAgentsJson,
+  parseOrcaJson,
+  resolveOrcaBin
+} from './orca-cli'
 
 test('parseOrcaJson reads nested CLI envelopes', () => {
   const raw = 'noise\n{"ok":true,"result":{"status":"up-to-date","pluginKey":"local.codex-provider-switcher","version":"0.6.1"}}\n'
@@ -23,4 +29,24 @@ test('compareSemver orders dotted versions', () => {
 test('resolveOrcaBin finds a candidate in this environment', () => {
   const bin = resolveOrcaBin()
   assert.ok(bin === 'orca' || (typeof bin === 'string' && bin.length > 0))
+})
+
+test('parseInstalledAgentsJson reads agent installed envelope', () => {
+  const agents = parseInstalledAgentsJson(
+    JSON.stringify({
+      ok: true,
+      result: {
+        agents: [
+          { id: 'claude', name: 'Claude', default: true },
+          { id: 'codex', name: 'Codex', default: false },
+          { id: ' ', name: 'skip' },
+          { id: 'gemini' }
+        ]
+      }
+    })
+  )
+  assert.equal(agents.length, 3)
+  assert.deepEqual(agents[0], { id: 'claude', name: 'Claude', default: true })
+  assert.deepEqual(agents[1], { id: 'codex', name: 'Codex', default: false })
+  assert.deepEqual(agents[2], { id: 'gemini', name: 'gemini', default: false })
 })

@@ -6,7 +6,7 @@ import { spawn } from 'node:child_process'
 export const PLUGIN_ID = 'codex-provider-switcher'
 
 /** Keep in sync with `orca-plugin.json` `version`. */
-export const PACKAGE_VERSION = '0.6.9'
+export const PACKAGE_VERSION = '0.6.10'
 
 export const GITHUB_REPO = 'haike-1213/fm-orca-codex-provider-switcher'
 export const REMOTE_MANIFEST_URL =
@@ -203,4 +203,72 @@ export function parseOrcaJson<T>(stdout: string): T | null {
       return null
     }
   }
+}
+
+export type InstalledAgent = {
+  id: string
+  name: string
+  default: boolean
+}
+
+export type InstalledAgentsProbe = {
+  ok: boolean
+  agents: InstalledAgent[]
+  error?: string
+  checkedAt: number
+}
+
+type AgentInstalledEnvelope = {
+  ok?: boolean
+  result?: { agents?: Array<{ id?: unknown; name?: unknown; default?: unknown }> }
+  agents?: Array<{ id?: unknown; name?: unknown; default?: unknown }>
+}
+
+function normalizeInstalledAgents(
+  rows: Array<{ id?: unknown; name?: unknown; default?: unknown }> | undefined
+): InstalledAgent[] {
+  if (!rows?.length) return []
+  const out: InstalledAgent[] = []
+  for (const row of rows) {
+    const id = typeof row.id === 'string' ? row.id.trim() : ''
+    if (!id) continue
+    const name = typeof row.name === 'string' && row.name.trim() ? row.name.trim() : id
+    out.push({ id, name, default: Boolean(row.default) })
+  }
+  return out
+}
+
+/** Parse `orca agent installed --json` stdout into a stable agent list. */
+export function parseInstalledAgentsJson(stdout: string): InstalledAgent[] {
+  const parsed = parseOrcaJson<AgentInstalledEnvelope>(stdout)
+  return normalizeInstalledAgents(parsed?.result?.agents ?? parsed?.agents)
+}
+
+/** List agent CLIs Orca can launch (`orca agent installed --json`). */
+export async function listInstalledAgents(): Promise<InstalledAgentsProbe> {
+  const checkedAt = Date.now()
+  const result = await runOrca(['agent', 'installed', '--json'], { timeoutMs: 20_000 })
+  if (!result.ok) {
+    return {
+      ok: false,
+      agents: [],
+      error: result.error || result.stderr.trim() || result.stdout.trim() || 'orca agent installed 失败',
+      checkedAt
+    }
+  }
+
+  const agents = parseInstalledAgentsJson(result.stdout)
+  if (!agents.length) {
+    const parsed = parseOrcaJson<AgentInstalledEnvelope>(result.stdout)
+    if (parsed?.ok === false) {
+      return {
+        ok: false,
+        agents: [],
+        error: 'orca agent installed 返回空列表',
+        checkedAt
+      }
+    }
+  }
+
+  return { ok: true, agents, checkedAt }
 }
