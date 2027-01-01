@@ -42,6 +42,31 @@ test('balances stay private and follow provider IDs through refresh, reorder and
       'codex.setLastModel': ({ providerId, model }) => ({
         byProvider: { OpenAI: 'gpt-6.1-sol', [providerId]: model }
       }),
+      'codex.checkUpdate': () => ({
+        ok: true,
+        available: false,
+        currentVersion: '0.6.9',
+        latestVersion: '0.6.9',
+        message: '已是最新 0.6.9',
+        checkedAt: Date.now()
+      }),
+      'codex.probeCli': () => ({
+        ok: true,
+        available: true,
+        bin: 'orca',
+        version: '1.4.329',
+        checkedAt: Date.now(),
+        install: {
+          pluginKey: 'local.codex-provider-switcher',
+          version: '0.6.9',
+          sourceKind: 'github',
+          sourcePath: null,
+          sourceReference: 'haike-1213/fm-orca-codex-provider-switcher',
+          isLocalPath: false,
+          isDev: false
+        },
+        message: 'orca CLI 可用 · 1.4.329；安装源：github'
+      }),
       'codex.getUsage': () => ({
         usages: [
           {

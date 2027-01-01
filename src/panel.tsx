@@ -42,6 +42,24 @@ const updateCheck = atom<{
   message: string
 } | null>(null)
 const updateCheckLoading = atom(false)
+const cliProbe = atom<{
+  available: boolean
+  bin: string | null
+  version: string | null
+  message: string
+  error?: string
+  install: {
+    pluginKey: string | null
+    version: string | null
+    sourceKind: string | null
+    sourcePath: string | null
+    sourceReference: string | null
+    isLocalPath: boolean
+    isDev: boolean
+    error?: string
+  }
+} | null>(null)
+const cliProbeLoading = atom(false)
 const addingPreset = atom(false)
 const configText = atom('')
 const configSaving = atom(false)
@@ -88,8 +106,10 @@ function pickModelForProvider(
   preferred?: string | null
 ): string {
   const remembered = read(lastModels)[providerId]
-  const current = preferred ?? read(selectedModel)
-  const candidates = [remembered, current, catalog[0]?.id].filter(Boolean) as string[]
+  // Explicit preferred (usually current config model) beats stale per-provider memory.
+  const candidates = [preferred, remembered, read(selectedModel), catalog[0]?.id]
+    .map((id) => id?.trim())
+    .filter(Boolean) as string[]
   for (const id of candidates) {
     if (!catalog.length || catalog.some((m) => m.id === id)) return id
   }
@@ -179,6 +199,32 @@ async function checkPluginUpdate(options: { quiet?: boolean } = {}): Promise<voi
   }
 }
 
+async function probeCli(options: { quiet?: boolean } = {}): Promise<void> {
+  set(cliProbeLoading, true)
+  try {
+    const result = await plugin.request('codex.probeCli')
+    set(cliProbe, {
+      available: result.available,
+      bin: result.bin,
+      version: result.version,
+      message: result.message,
+      ...(result.error ? { error: result.error } : {}),
+      install: result.install
+    })
+    if (!options.quiet) {
+      if (result.available) set(notice, result.message)
+      else set(error, result.error || result.message)
+    }
+  } catch (err) {
+    set(cliProbe, null)
+    if (!options.quiet) {
+      set(error, err instanceof Error ? err.message : String(err))
+    }
+  } finally {
+    set(cliProbeLoading, false)
+  }
+}
+
 async function updatePlugin(): Promise<void> {
   set(updatingPlugin, true)
   set(error, null)
@@ -217,6 +263,7 @@ async function refreshState(): Promise<void> {
     set(selectedModel, next.model ?? '')
     void refreshUsage()
     void refreshModelCounts(next.providers)
+    void probeCli({ quiet: true })
     if (providerId) await loadModels(providerId, next.model)
   } catch (err) {
     set(error, err instanceof Error ? err.message : String(err))
@@ -613,7 +660,7 @@ async function quickEnable(provider: ProviderInfo): Promise<void> {
     else if (result.models.length === 0) set(modelsNote, result.error ?? '目录为空，可直接输入模型 ID')
     else set(modelsNote, `${result.models.length} 个模型`)
 
-    const model = pickModelForProvider(provider.id, result.models, read(state)?.model)
+    const model = pickModelForProvider(provider.id, result.models)
     set(selectedModel, model)
     if (!model) {
       set(error, `${provider.name} 没有可用模型，请先输入模型 ID`)
@@ -741,6 +788,7 @@ export function setup(ctx: PanelContext): void {
   })
   void refreshState()
   void checkPluginUpdate({ quiet: true })
+  void probeCli({ quiet: true })
 }
 
 export default function Panel() {
@@ -751,6 +799,8 @@ export default function Panel() {
   const isUpdatingPlugin = read(updatingPlugin)
   const pluginUpdate = read(updateCheck)
   const isUpdateCheckLoading = read(updateCheckLoading)
+  const cli = read(cliProbe)
+  const isCliProbeLoading = read(cliProbeLoading)
   const isAddingPreset = read(addingPreset)
   const isConfigSaving = read(configSaving)
   const isTokenSaving = read(tokenSaving)
@@ -778,7 +828,8 @@ export default function Panel() {
     isModelsLoading ||
     isAddingPreset ||
     isConfigSaving ||
-    isTokenSaving
+    isTokenSaving ||
+    isCliProbeLoading
   const selectedIsActive = Boolean(selectedProviderInfo && selectedProviderInfo.id === current?.modelProvider)
   const selectResult = modelSelectOptions(modelList, modelId, query)
   const selectOptions = selectResult.options
@@ -818,8 +869,29 @@ export default function Panel() {
           ) : pluginUpdate?.currentVersion ? (
             <Badge tone="neutral">v{pluginUpdate.currentVersion}</Badge>
           ) : null}
+          {cli ? (
+            <Badge tone={cli.available ? 'success' : 'danger'}>
+              {cli.available
+                ? `CLI ${cli.version || '可用'}`
+                : 'CLI 不可用'}
+            </Badge>
+          ) : isCliProbeLoading ? (
+            <Badge tone="neutral">检测 CLI…</Badge>
+          ) : null}
         </Row>
         <Row gap="xs">
+          <IconButton
+            icon="terminal"
+            label="检测 CLI"
+            tooltip={
+              isCliProbeLoading
+                ? '正在检测 orca CLI…'
+                : cli?.message || '检测 orca CLI 是否可用，并显示插件安装源'
+            }
+            size="sm"
+            disabled={busy}
+            onPress={() => void probeCli()}
+          />
           <IconButton
             icon="download"
             label="更新插件"
@@ -831,7 +903,7 @@ export default function Panel() {
                   : pluginUpdate?.message || '运行 orca plugin update，从原安装源拉取最新版'
             }
             size="sm"
-            disabled={busy}
+            disabled={busy || (cli ? !cli.available : false)}
             onPress={() => void updatePlugin()}
           />
           <IconButton
@@ -845,18 +917,46 @@ export default function Panel() {
           <IconButton
             icon="refresh"
             label="刷新"
-            tooltip="重读配置、额度与模型数"
+            tooltip="重读配置、额度、模型数与 CLI"
             size="sm"
             disabled={busy}
             onPress={() => void refreshState()}
           />
         </Row>
       </Row>
+      {cli && (!cli.available || cli.install.isLocalPath) ? (
+        <Callout
+          tone={cli.available ? 'warning' : 'danger'}
+          title={cli.available ? '本地路径安装' : 'orca CLI 不可用'}
+          icon="terminal"
+        >
+          <Stack gap="xs">
+            <Text size="sm">{cli.message}</Text>
+            {cli.bin ? (
+              <Text size="xs" muted>
+                路径：{cli.bin}
+                {cli.version ? ` · ${cli.version}` : ''}
+              </Text>
+            ) : null}
+            {cli.install.isLocalPath ? (
+              <Text size="xs" muted>
+                「立即更新」只会刷新本目录；要升到 GitHub 新版本请先 git pull，再点更新或「检测
+                CLI」。
+              </Text>
+            ) : (
+              <Text size="xs" muted>
+                请确认 Orca 已安装，或设置环境变量 ORCA_BIN / ORCA_CLI_COMMAND。
+              </Text>
+            )}
+          </Stack>
+        </Callout>
+      ) : null}
       {pluginUpdate?.available ? (
         <Callout tone="warning" title={`有新版本 ${pluginUpdate.latestVersion}`} icon="download">
           <Stack gap="xs">
             <Text size="sm">
-              当前 {pluginUpdate.currentVersion}，可一键更新到 {pluginUpdate.latestVersion}。
+              当前 {pluginUpdate.currentVersion}，可一键更新到 {pluginUpdate.latestVersion}
+              {cli?.install.isLocalPath ? '（需先 git pull 本地仓库）' : ''}。
             </Text>
             <Button
               size="sm"

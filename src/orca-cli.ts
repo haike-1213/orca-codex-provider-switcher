@@ -6,9 +6,9 @@ import { spawn } from 'node:child_process'
 export const PLUGIN_ID = 'codex-provider-switcher'
 
 /** Keep in sync with `orca-plugin.json` `version`. */
-export const PACKAGE_VERSION = '0.6.8'
+export const PACKAGE_VERSION = '0.6.9'
 
-export const GITHUB_REPO = 'haike-1213/orca-codex-provider-switcher'
+export const GITHUB_REPO = 'haike-1213/fm-orca-codex-provider-switcher'
 export const REMOTE_MANIFEST_URL =
   `https://raw.githubusercontent.com/${GITHUB_REPO}/main/orca-plugin.json`
 
@@ -39,7 +39,10 @@ export function resolveOrcaBin(): string | null {
     process.env.ORCA_CLI_COMMAND,
     process.env.ORCA_BIN,
     path.join('D:', 'app', 'Orca', 'resources', 'bin', 'orca.exe'),
+    path.join('D:', 'App', 'Orca', 'resources', 'bin', 'orca.exe'),
+    path.join('D:', 'App', 'Orca', 'resources', 'bin', 'orca.cmd'),
     path.join(process.env.LOCALAPPDATA || '', 'Programs', 'Orca', 'resources', 'bin', 'orca.exe'),
+    path.join(process.env.LOCALAPPDATA || '', 'Programs', 'Orca', 'resources', 'bin', 'orca.cmd'),
     'orca'
   ].filter((value): value is string => Boolean(value && value.trim()))
 
@@ -48,6 +51,70 @@ export function resolveOrcaBin(): string | null {
     if (fs.existsSync(candidate)) return candidate
   }
   return null
+}
+
+export type OrcaCliProbe = {
+  ok: boolean
+  available: boolean
+  bin: string | null
+  version: string | null
+  error?: string
+  checkedAt: number
+}
+
+function extractVersion(text: string): string | null {
+  const trimmed = text.trim()
+  if (!trimmed) return null
+  const json = parseOrcaJson<{ result?: { version?: string }; version?: string }>(trimmed)
+  const fromJson = json?.result?.version || json?.version
+  if (typeof fromJson === 'string' && fromJson.trim()) return fromJson.trim()
+  const match = trimmed.match(/\b(\d+\.\d+\.\d+(?:[-+][0-9A-Za-z.]+)?)\b/)
+  return match?.[1] ?? (trimmed.split(/\r?\n/)[0]?.trim() || null)
+}
+
+/** Resolve orca binary and confirm it runs (`--version` / `version --json`). */
+export async function probeOrcaCli(): Promise<OrcaCliProbe> {
+  const checkedAt = Date.now()
+  const bin = resolveOrcaBin()
+  if (!bin) {
+    return {
+      ok: false,
+      available: false,
+      bin: null,
+      version: null,
+      error: '未找到 orca CLI（可设置 ORCA_BIN / ORCA_CLI_COMMAND）',
+      checkedAt
+    }
+  }
+
+  const attempts = [
+    ['version', '--json'],
+    ['--version']
+  ] as const
+
+  let lastError = ''
+  for (const args of attempts) {
+    const result = await runOrca([...args], { timeoutMs: 15_000 })
+    if (result.ok) {
+      return {
+        ok: true,
+        available: true,
+        bin,
+        version: extractVersion(result.stdout) || extractVersion(result.stderr),
+        checkedAt
+      }
+    }
+    lastError = result.error || result.stderr.trim() || result.stdout.trim() || `orca ${args.join(' ')} 失败`
+  }
+
+  return {
+    ok: false,
+    available: false,
+    bin,
+    version: null,
+    error: lastError || 'orca CLI 不可用',
+    checkedAt
+  }
 }
 
 export type OrcaCliResult = {

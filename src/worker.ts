@@ -20,7 +20,8 @@ import { CONFIG_PRESETS } from './presets'
 import type { CodexState, ExecutorSyncResult, ModelInfo } from './protocol'
 import { fetchProviderUsage } from './usage'
 import { refreshOrcaClaudeModels, syncClaudeModelPicker } from './executors'
-import { checkSelfUpdate, updateSelfPlugin } from './self-update'
+import { probeOrcaCli } from './orca-cli'
+import { checkSelfUpdate, probeSelfInstall, updateSelfPlugin } from './self-update'
 
 function resolveWebsiteUrl(provider: ProviderInfo): string | null {
   const fromPreset = CONFIG_PRESETS.find(
@@ -449,6 +450,31 @@ export default function activate(orca: OrcaWorkerApi): void {
   })
 
   orca.panels.handle('codex.checkUpdate', async () => asPluginJson(await checkSelfUpdate()))
+
+  orca.panels.handle('codex.probeCli', async () => {
+    const [cli, install] = await Promise.all([probeOrcaCli(), probeSelfInstall()])
+    const parts: string[] = []
+    if (cli.available) {
+      parts.push(cli.version ? `orca CLI 可用 · ${cli.version}` : 'orca CLI 可用')
+    } else {
+      parts.push(cli.error || 'orca CLI 不可用')
+    }
+    if (install.isLocalPath) {
+      parts.push(`安装源：本地路径${install.sourcePath ? `（${install.sourcePath}）` : ''}`)
+    } else if (install.sourceKind) {
+      parts.push(`安装源：${install.sourceKind}`)
+    }
+    return asPluginJson({
+      ok: cli.ok,
+      available: cli.available,
+      bin: cli.bin,
+      version: cli.version,
+      ...(cli.error ? { error: cli.error } : {}),
+      checkedAt: cli.checkedAt,
+      install,
+      message: parts.join('；')
+    })
+  })
 
   async function maybeNotifyUpdateAvailable(): Promise<void> {
     try {

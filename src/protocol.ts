@@ -121,6 +121,28 @@ declare module 'orca' {
         checkedAt: number
       }
     }
+    /** Probes whether `orca` CLI is runnable and how this plugin is installed. */
+    'codex.probeCli': {
+      output: {
+        ok: boolean
+        available: boolean
+        bin: string | null
+        version: string | null
+        error?: string
+        checkedAt: number
+        install: {
+          pluginKey: string | null
+          version: string | null
+          sourceKind: string | null
+          sourcePath: string | null
+          sourceReference: string | null
+          isLocalPath: boolean
+          isDev: boolean
+          error?: string
+        }
+        message: string
+      }
+    }
   }
   interface PluginPanelEvents {
     'codex.changed': CodexState

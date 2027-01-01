@@ -86,7 +86,7 @@ async function listSelfPlugins(): Promise<{ plugins: ListedPlugin[]; error?: str
 async function fetchRemoteVersion(): Promise<{ version: string | null; error?: string }> {
   try {
     const response = await fetch(REMOTE_MANIFEST_URL, {
-      headers: { Accept: 'application/json', 'User-Agent': 'orca-codex-provider-switcher' },
+      headers: { Accept: 'application/json', 'User-Agent': 'fm-orca-codex-provider-switcher' },
       signal: AbortSignal.timeout(15_000)
     })
     if (!response.ok) {
@@ -107,6 +107,48 @@ async function fetchRemoteVersion(): Promise<{ version: string | null; error?: s
 function pickInstalled(plugins: ListedPlugin[]): ListedPlugin | null {
   if (plugins.length === 0) return null
   return [...plugins].sort((a, b) => Number(b.isDev) - Number(a.isDev))[0] ?? null
+}
+
+export type PluginInstallProbe = {
+  pluginKey: string | null
+  version: string | null
+  sourceKind: string | null
+  sourcePath: string | null
+  sourceReference: string | null
+  isLocalPath: boolean
+  isDev: boolean
+  error?: string
+}
+
+/** Describe how this plugin is installed (local-path vs GitHub, etc.). */
+export async function probeSelfInstall(): Promise<PluginInstallProbe> {
+  const listed = await listSelfPlugins()
+  const installed = pickInstalled(listed.plugins)
+  if (!installed) {
+    return {
+      pluginKey: null,
+      version: null,
+      sourceKind: null,
+      sourcePath: null,
+      sourceReference: null,
+      isLocalPath: false,
+      isDev: false,
+      error: listed.error || '未找到本插件安装'
+    }
+  }
+  const kind = installed.source?.kind?.trim() || null
+  const reference = installed.source?.path || installed.source?.reference || null
+  const isLocalPath = kind === 'local-path' || Boolean(installed.isDev)
+  return {
+    pluginKey: installed.pluginKey,
+    version: installed.version?.trim() || null,
+    sourceKind: kind,
+    sourcePath: isLocalPath ? reference : null,
+    sourceReference: reference,
+    isLocalPath,
+    isDev: Boolean(installed.isDev),
+    ...(listed.error ? { error: listed.error } : {})
+  }
 }
 
 /** Compare installed version with GitHub `main` manifest. */
