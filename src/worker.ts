@@ -4,6 +4,7 @@ import type { OrcaWorkerApi } from 'orca/worker'
 import {
   applySelection,
   addProviderPreset,
+  cloneProvider,
   setProviderToken,
   removeProvider,
   parseSnapshot,
@@ -365,6 +366,16 @@ export default function activate(orca: OrcaWorkerApi): void {
     return asPluginJson(state)
   })
 
+  orca.panels.handle('codex.cloneProvider', async ({ sourceProviderId, id, name, token }) => {
+    const configPath = resolveConfigPath()
+    const current = readConfigText(configPath)
+    const nextText = cloneProvider(current, { sourceProviderId, id, name, token })
+    writeConfigText(nextText, configPath)
+    const state = toPublicState(parseSnapshot(nextText, configPath))
+    orca.panels.post('codex.changed', asPluginJson(state))
+    await updateStatusBar(orca, state)
+    return asPluginJson(state)
+  })
 
   orca.panels.handle('codex.getState', async () => {
     const state = loadState()

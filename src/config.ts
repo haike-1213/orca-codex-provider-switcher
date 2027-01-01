@@ -104,6 +104,68 @@ export function addProviderPreset(
   return `${text.replace(/\s*$/, '')}\n\n${section}`
 }
 
+/** Suggest a free id for a cloned group, e.g. flyapi-g2, flyapi-g3. */
+export function suggestCloneProviderId(sourceId: string, existingIds: Iterable<string>): string {
+  const taken = new Set(existingIds)
+  let n = 2
+  while (taken.has(`${sourceId}-g${n}`)) n += 1
+  return `${sourceId}-g${n}`
+}
+
+/**
+ * Clone an existing gateway section with a new id/name (and optional token).
+ * Same base_url / catalog / headers / wire_api — different key = different API group.
+ */
+export function cloneProvider(
+  text: string,
+  input: {
+    sourceProviderId: string
+    id: string
+    name: string
+    token?: string | null
+  }
+): string {
+  const id = input.id.trim()
+  const name = input.name.trim()
+  if (!/^[A-Za-z0-9_-]+$/.test(id)) {
+    throw Object.assign(new Error(`Invalid provider id: ${id}`), { code: 'invalid_provider_id' })
+  }
+  if (!name) {
+    throw Object.assign(new Error('分组名称不能为空'), { code: 'invalid_provider_name' })
+  }
+  const providers = parseProviders(text)
+  if (providers.some((provider) => provider.id === id)) {
+    throw Object.assign(new Error(`供应商 ID 已存在: ${id}`), { code: 'duplicate_provider_id' })
+  }
+  const source = providers.find((provider) => provider.id === input.sourceProviderId)
+  if (!source) {
+    throw Object.assign(new Error(`Unknown provider: ${input.sourceProviderId}`), { code: 'unknown_provider' })
+  }
+  if (!source.baseUrl) {
+    throw Object.assign(new Error('源供应商缺少 base_url，无法克隆'), { code: 'missing_base_url' })
+  }
+
+  const token = input.token?.trim() || ''
+  const sectionLines = [
+    `[model_providers.${id}]`,
+    `name = ${JSON.stringify(name)}`,
+    `base_url = ${JSON.stringify(source.baseUrl)}`,
+    ...(source.modelCatalogUrl ? [`model_catalog_url = ${JSON.stringify(source.modelCatalogUrl)}`] : []),
+    ...(source.websiteUrl ? [`website_url = ${JSON.stringify(source.websiteUrl)}`] : []),
+    ...(source.wireApi ? [`wire_api = ${JSON.stringify(source.wireApi)}`] : []),
+    ...(token ? [`experimental_bearer_token = ${JSON.stringify(token)}`] : []),
+    ...(Object.keys(source.headers).length
+      ? [
+          `http_headers = { ${Object.entries(source.headers)
+            .map(([key, value]) => `${JSON.stringify(key)} = ${JSON.stringify(value)}`)
+            .join(', ')} }`
+        ]
+      : []),
+    ''
+  ]
+  return `${text.replace(/\s*$/, '')}\n\n${sectionLines.join('\n')}`
+}
+
 export function setProviderToken(text: string, providerId: string, token: string, envKey?: string): string {
   const sectionRe = /^\[model_providers\.([^\]]+)\]\s*$/gm
   const matches = [...text.matchAll(sectionRe)]

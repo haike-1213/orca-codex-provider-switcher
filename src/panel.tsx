@@ -69,6 +69,12 @@ const editingTokenProvider = atom<string | null>(null)
 const tokenDraft = atom('')
 const tokenVisible = atom(false)
 const tokenSaving = atom(false)
+const cloningProvider = atom<string | null>(null)
+const cloneId = atom('')
+const cloneName = atom('')
+const cloneToken = atom('')
+const cloneTokenVisible = atom(false)
+const cloneSaving = atom(false)
 const hiddenPresets = atom<string[]>('hidden-presets', [], { persist: 'plugin' })
 const customPresets = atom<ConfigPreset[]>('custom-presets', [], { persist: 'plugin' })
 const customFormOpen = atom(false)
@@ -93,8 +99,15 @@ const usages = atom<Record<string, ProviderUsage>>({})
 const modelCounts = atom<Record<string, number | null>>({})
 const syncReview = atom('sync-review', true, { persist: 'plugin' })
 const visibleBalances = atom<string[]>('visible-balances', [], { persist: 'plugin' })
-const columns = { models: 28, today: 52, balance: 110, action: 150 }
+const columns = { models: 28, today: 52, balance: 110, action: 210 }
 let configAutosaveTimer: ReturnType<typeof setTimeout> | null = null
+
+function suggestGroupId(sourceId: string, existingIds: Iterable<string>): string {
+  const taken = new Set(existingIds)
+  let n = 2
+  while (taken.has(`${sourceId}-g${n}`)) n += 1
+  return `${sourceId}-g${n}`
+}
 
 function toggleBalance(providerId: string): void {
   update(visibleBalances, (ids) =>
@@ -320,6 +333,73 @@ function cancelTokenEdit(): void {
   set(editingTokenProvider, null)
   set(tokenDraft, '')
   set(tokenVisible, false)
+}
+
+function beginClone(provider: ProviderInfo): void {
+  cancelTokenEdit()
+  const existing = (read(state)?.providers ?? []).map((item) => item.id)
+  const nextId = suggestGroupId(provider.id, existing)
+  const suffix = nextId.match(/-g(\d+)$/)?.[1] ?? '2'
+  set(cloningProvider, provider.id)
+  set(cloneId, nextId)
+  set(cloneName, `${provider.name} · 分组${suffix}`)
+  set(cloneToken, '')
+  set(cloneTokenVisible, false)
+  set(error, null)
+  set(notice, null)
+}
+
+function cancelClone(): void {
+  set(cloningProvider, null)
+  set(cloneId, '')
+  set(cloneName, '')
+  set(cloneToken, '')
+  set(cloneTokenVisible, false)
+}
+
+async function saveClone(): Promise<void> {
+  const sourceProviderId = read(cloningProvider)
+  if (!sourceProviderId) return
+  const id = read(cloneId).trim()
+  const name = read(cloneName).trim()
+  const token = read(cloneToken)
+  if (!/^[A-Za-z0-9_-]+$/.test(id)) {
+    set(error, '分组 ID 只能包含字母、数字、下划线和连字符')
+    return
+  }
+  if (!name) {
+    set(error, '请填写分组名称')
+    return
+  }
+  set(cloneSaving, true)
+  set(error, null)
+  set(notice, null)
+  try {
+    const next = await plugin.request('codex.cloneProvider', {
+      sourceProviderId,
+      id,
+      name,
+      token
+    })
+    set(state, next)
+    await refreshConfigText()
+    cancelClone()
+    set(selectedProvider, id)
+    set(selectedModel, '')
+    void refreshUsage()
+    void refreshModelCounts(next.providers)
+    if (token.trim()) {
+      await loadModels(id)
+      set(notice, `${name} 已创建；可直接启用该分组`)
+    } else {
+      set(notice, `${name} 已创建；请填写密钥后再启用`)
+      beginTokenEdit(id)
+    }
+  } catch (err) {
+    set(error, err instanceof Error ? err.message : String(err))
+  } finally {
+    set(cloneSaving, false)
+  }
 }
 
 async function saveProviderToken(providerId: string): Promise<void> {
@@ -808,6 +888,7 @@ export default function Panel() {
   const isAddingPreset = read(addingPreset)
   const isConfigSaving = read(configSaving)
   const isTokenSaving = read(tokenSaving)
+  const isCloneSaving = read(cloneSaving)
   const err = read(error)
   const msg = read(notice)
   const providerId = read(selectedProvider)
@@ -833,6 +914,7 @@ export default function Panel() {
     isAddingPreset ||
     isConfigSaving ||
     isTokenSaving ||
+    isCloneSaving ||
     isCliProbeLoading
   const selectedIsActive = Boolean(selectedProviderInfo && selectedProviderInfo.id === current?.modelProvider)
   const selectResult = modelSelectOptions(modelList, modelId, query)
@@ -1141,6 +1223,15 @@ export default function Panel() {
                   </Button>
                   <Button
                     size="xs"
+                    variant="ghost"
+                    disabled={busy}
+                    tooltip={`复制 ${provider.name} 网关，填另一把密钥即可用作新分组`}
+                    onPress={() => beginClone(provider)}
+                  >
+                    新建分组
+                  </Button>
+                  <Button
+                    size="xs"
                     variant={active ? 'ghost' : 'solid'}
                     tone={active ? 'success' : 'accent'}
                     tooltip={`${active ? '查看模型' : '启用'} · ${provider.name}`}
@@ -1182,6 +1273,56 @@ export default function Panel() {
                   {isTokenSaving ? '保存中…' : '保存密钥'}
                 </Button>
                 <Button size="xs" variant="ghost" disabled={isTokenSaving} onPress={cancelTokenEdit}>
+                  取消
+                </Button>
+              </Row>
+            </Box>
+          )
+        })() : null}
+        {read(cloningProvider) ? (() => {
+          const provider = current?.providers.find((item) => item.id === read(cloningProvider))
+          if (!provider) return null
+          return (
+            <Box background="card" padding="sm" radius="sm" border gap="xs">
+              <Text size="xs" muted>
+                基于 {provider.name} 新建分组：复用同一网关地址，填写另一把密钥即可切换分组额度
+              </Text>
+              <Input
+                label="分组名称"
+                value={read(cloneName)}
+                placeholder={`${provider.name} · 分组2`}
+                disabled={isCloneSaving}
+                onChange={(value) => set(cloneName, value)}
+              />
+              <Input
+                label="分组 ID"
+                value={read(cloneId)}
+                placeholder={`${provider.id}-g2`}
+                disabled={isCloneSaving}
+                onChange={(value) => set(cloneId, value)}
+              />
+              <Input
+                label="分组密钥"
+                labelHidden={true}
+                type={read(cloneTokenVisible) ? 'text' : 'password'}
+                value={read(cloneToken)}
+                placeholder="填入该分组的 Bearer token（可稍后设置）"
+                disabled={isCloneSaving}
+                onChange={(value) => set(cloneToken, value)}
+              />
+              <Row gap="xs" align="center">
+                <Button
+                  size="xs"
+                  variant="ghost"
+                  disabled={isCloneSaving}
+                  onPress={() => set(cloneTokenVisible, !read(cloneTokenVisible))}
+                >
+                  {read(cloneTokenVisible) ? '隐藏' : '显示'}
+                </Button>
+                <Button size="xs" disabled={isCloneSaving} onPress={() => void saveClone()}>
+                  {isCloneSaving ? '创建中…' : '创建分组'}
+                </Button>
+                <Button size="xs" variant="ghost" disabled={isCloneSaving} onPress={cancelClone}>
                   取消
                 </Button>
               </Row>

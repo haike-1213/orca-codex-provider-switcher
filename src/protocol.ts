@@ -54,6 +54,16 @@ declare module 'orca' {
     'codex.saveConfig': { input: { text: string }; output: CodexState }
     'codex.setProviderToken': { input: { providerId: string; token: string; envKey?: string }; output: CodexState }
     'codex.removeProvider': { input: { providerId: string }; output: CodexState }
+    /** Clone an existing gateway with a new id/name/token (same endpoints = different API group). */
+    'codex.cloneProvider': {
+      input: {
+        sourceProviderId: string
+        id: string
+        name: string
+        token?: string | null
+      }
+      output: CodexState
+    }
     'codex.getState': { output: CodexState }
     'codex.listModels': {
       input: { providerId: string }

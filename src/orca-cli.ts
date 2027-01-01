@@ -6,7 +6,7 @@ import { spawn } from 'node:child_process'
 export const PLUGIN_ID = 'codex-provider-switcher'
 
 /** Keep in sync with `orca-plugin.json` `version`. */
-export const PACKAGE_VERSION = '0.6.10'
+export const PACKAGE_VERSION = '0.6.11'
 
 export const GITHUB_REPO = 'haike-1213/fm-orca-codex-provider-switcher'
 export const REMOTE_MANIFEST_URL =

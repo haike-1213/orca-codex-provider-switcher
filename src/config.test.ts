@@ -1,5 +1,15 @@
 import { assert, test } from 'orca/testing'
-import { addProviderPreset, applySelection, parseProviders, parseSnapshot, removeProvider, setProviderToken, setTopLevelString } from './config'
+import {
+  addProviderPreset,
+  applySelection,
+  cloneProvider,
+  parseProviders,
+  parseSnapshot,
+  removeProvider,
+  setProviderToken,
+  setTopLevelString,
+  suggestCloneProviderId
+} from './config'
 
 const SAMPLE = `model_provider = "OpenAI"
 model = "gpt-5.6-sol"
@@ -99,5 +109,33 @@ test('removes an unused provider but blocks the active one', () => {
   const removed = removeProvider(SAMPLE, 'sub2api')
   assert.equal(parseProviders(removed).length, 1)
   assert.throws(() => removeProvider(SAMPLE, 'OpenAI'), /不能移除当前正在使用的供应商/)
+})
+
+test('suggests the next free clone id', () => {
+  assert.equal(suggestCloneProviderId('flyapi', ['flyapi']), 'flyapi-g2')
+  assert.equal(suggestCloneProviderId('flyapi', ['flyapi', 'flyapi-g2']), 'flyapi-g3')
+})
+
+test('clones a gateway with a new id, name and token but keeps endpoints/headers', () => {
+  const cloned = cloneProvider(SAMPLE, {
+    sourceProviderId: 'OpenAI',
+    id: 'OpenAI-g2',
+    name: '玄书堂 · 分组2',
+    token: 'sk-group-2'
+  })
+  const providers = parseProviders(cloned)
+  assert.equal(providers.length, 3)
+  const group = providers.find((item) => item.id === 'OpenAI-g2')
+  assert.ok(group)
+  assert.equal(group?.name, '玄书堂 · 分组2')
+  assert.equal(group?.baseUrl, 'https://xuanshutang.com/v1')
+  assert.equal(group?.modelCatalogUrl, 'https://xuanshutang.com/v1/models')
+  assert.equal(group?.bearerToken, 'sk-group-2')
+  assert.equal(group?.headers['x-openai-actor-authorization'], 'local-image-extension')
+  assert.equal(providers[0].bearerToken, 'sk-test')
+  assert.throws(
+    () => cloneProvider(cloned, { sourceProviderId: 'OpenAI', id: 'OpenAI-g2', name: 'dup' }),
+    /已存在/
+  )
 })
 

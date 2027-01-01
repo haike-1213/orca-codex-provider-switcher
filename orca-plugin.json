@@ -2,8 +2,8 @@
   "manifestVersion": 2,
   "id": "codex-provider-switcher",
   "name": "执行器供应商",
-  "version": "0.6.10",
-  "description": "切换执行器供应商与模型；同步模型列表到 Codex / Claude；列出本机可用 Agent CLI；检测并显示 orca CLI 可用性与安装源；模型下拉筛选、限长并编号；余额默认 ****；可检查并一键更新插件。",
+  "version": "0.6.11",
+  "description": "切换执行器供应商与模型；复制网关新建分组（同地址不同密钥）；同步模型列表到 Codex / Claude；列出本机可用 Agent CLI；检测并显示 orca CLI 可用性与安装源；模型下拉筛选、限长并编号；余额默认 ****；可检查并一键更新插件。",
   "license": "MIT",
   "engines": {
     "orca": ">=1.4.300"
